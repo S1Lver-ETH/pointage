@@ -81,20 +81,24 @@ function splitTwo(value) {
   return [value.slice(0, cut).trim(), value.slice(cut).trim()];
 }
 
-// Le lieu tient toujours dans sa case : une ligne si possible (légèrement resserrée au besoin),
-// sinon deux lignes plus petites, compressées à la largeur de la case s'il le faut.
-function lieuText(value, x, rowCenter, maxW) {
-  const BASE = 3.4;
-  const SMALL = 2.7;
+// Le lieu est toujours écrit en majuscules, en grand. Il tient toujours dans sa case : une ligne en grand
+// si possible (réduite ou resserrée au besoin), sinon deux lignes, compressées à la largeur de la case s'il le faut.
+function lieuText(raw, x, rowCenter, maxW) {
+  const BIG = 4.5; // les libellés imprimés font 3,35 mm
+  const MIN_ONE = 3.9;
+  const TWO = 3.4;
+  const value = raw.toLocaleUpperCase('fr-FR');
   const tag = (s, y, size) => {
     const fit = emWidth(s) * size > maxW ? ` textLength="${fmt(maxW)}" lengthAdjust="spacingAndGlyphs"` : '';
     return `<text class="lieu" x="${fmt(x)}" y="${fmt(y)}" font-size="${fmt(size)}" font-weight="700" font-family="${SERIF}" fill="${COLORS.value}"${fit}>${esc(s)}</text>`;
   };
-  const width = emWidth(value) * BASE;
-  if (width <= maxW / 0.8) return tag(value, rowCenter + 1.2, BASE);
+  const em = emWidth(value);
+  const one = Math.min(BIG, maxW / em);
+  if (one >= MIN_ONE) return tag(value, rowCenter + one * 0.36, one);
   const parts = splitTwo(value);
-  if (!parts) return tag(value, rowCenter + 0.95, SMALL);
-  return tag(parts[0], rowCenter - 0.4, SMALL) + tag(parts[1], rowCenter + 2.5, SMALL);
+  // Sans séparateur (ou presque assez court) : une ligne, légèrement resserrée.
+  if (!parts || em * MIN_ONE <= maxW / 0.82) return tag(value, rowCenter + MIN_ONE * 0.36, MIN_ONE);
+  return tag(parts[0], rowCenter - 0.35, TWO) + tag(parts[1], rowCenter + 2.9, TWO);
 }
 
 /**
