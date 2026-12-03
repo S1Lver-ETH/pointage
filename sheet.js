@@ -55,16 +55,16 @@ function dotted(x1, x2, y) {
   return line(x1, y, x2, y, 0.3, ' stroke-linecap="round" stroke-dasharray="0.01 0.9"');
 }
 
-// Chasse approximative du Times gras, en em, pour estimer la largeur d'un lieu.
+// Chasses de l'Arial gras en majuscules (en em), pour estimer la largeur d'un lieu.
+const CAPS = { A: 0.72, B: 0.72, C: 0.72, D: 0.72, E: 0.67, F: 0.61, G: 0.78, H: 0.72, I: 0.28, J: 0.56, K: 0.72, L: 0.61, M: 0.83, N: 0.72, O: 0.78, P: 0.67, Q: 0.78, R: 0.72, S: 0.67, T: 0.61, U: 0.72, V: 0.67, W: 0.94, X: 0.67, Y: 0.67, Z: 0.61, Œ: 1.0 };
+
 function emWidth(s) {
   let w = 0;
   for (const ch of s) {
-    if (ch === ' ') w += 0.25;
-    else if ('-\'’.,:;'.includes(ch)) w += 0.33;
-    else if ('ijlft!|'.includes(ch)) w += 0.3;
-    else if ('mwMW'.includes(ch)) w += 0.92;
-    else if (/[A-ZÀÂÄÇÉÈÊËÎÏÔÖÙÛÜŒ]/.test(ch)) w += 0.74;
-    else w += 0.54;
+    const base = ch.normalize('NFD')[0];
+    if (ch === ' ') w += 0.28;
+    else if ("-'’.,:;".includes(ch)) w += 0.3;
+    else w += CAPS[base] ?? 0.58;
   }
   return w;
 }
@@ -90,7 +90,7 @@ function lieuText(raw, x, rowCenter, maxW) {
   const value = raw.toLocaleUpperCase('fr-FR');
   const tag = (s, y, size) => {
     const fit = emWidth(s) * size > maxW ? ` textLength="${fmt(maxW)}" lengthAdjust="spacingAndGlyphs"` : '';
-    return `<text class="lieu" x="${fmt(x)}" y="${fmt(y)}" font-size="${fmt(size)}" font-weight="700" font-family="${SERIF}" fill="${COLORS.value}"${fit}>${esc(s)}</text>`;
+    return `<text class="lieu" x="${fmt(x)}" y="${fmt(y)}" font-size="${fmt(size)}" font-weight="700" font-family="${SANS}" fill="${COLORS.value}"${fit}>${esc(s)}</text>`;
   };
   const em = emWidth(value);
   const one = Math.min(BIG, maxW / em);
