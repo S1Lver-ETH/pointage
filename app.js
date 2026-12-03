@@ -3,7 +3,7 @@ import { renderSheetSVG, esc } from './sheet.js';
 import { sheetToPdfBlob, saveFile } from './export-pdf.js';
 import {
   REMINDER, localISO, parseLocalISO, dayKind, holidayName, recentPlaces, monthProgress, missingDays,
-  emptyWorkdays, isReminderWindow, cleanPlace,
+  emptyWorkdays, isReminderWindow, cleanPlace, cleanTime, hourLabel, googleReminderUrl,
 } from './logic.js';
 import {
   cityKey, isCoordinates, monthTravel, totalTravel, geocode, routeKm,
@@ -18,6 +18,7 @@ const DEFAULTS = {
   lastAutoAsk: '',
   lastExport: 0,
   homeAddress: '',
+  reminder: REMINDER,
   welcomed: false,
   recoverIgnored: [],
   deleted: {},
@@ -224,7 +225,7 @@ function renderToday() {
   else $('#today-title').textContent = 'Où es-tu aujourd’hui ?';
 
   card.dataset.state = place ? 'done' : kind;
-  card.classList.toggle('due', !place && isReminderWindow(REMINDER, now));
+  card.classList.toggle('due', !place && isReminderWindow(state.reminder, now));
   if (place) $('#answer-text').textContent = place;
   else if (kind === 'sunday') $('#answer-text').textContent = 'Rien à pointer le dimanche';
   else if (kind === 'saturday') $('#answer-text').textContent = 'Pas de pointage obligatoire le samedi';
@@ -250,8 +251,8 @@ function renderToday() {
   // En début de mois, les jours oubliés du mois précédent passent en premier (sa feuille est à rendre).
   const link = $('#missing-link');
   const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-  const prevMissing = now.getDate() <= 10 ? missingDays(state.places, prev.getFullYear(), prev.getMonth(), now) : [];
-  const others = missingDays(state.places, now.getFullYear(), now.getMonth(), now).filter((d) => d !== key);
+  const prevMissing = now.getDate() <= 10 ? missingDays(state.places, prev.getFullYear(), prev.getMonth(), now, state.reminder) : [];
+  const others = missingDays(state.places, now.getFullYear(), now.getMonth(), now, state.reminder).filter((d) => d !== key);
   if (prevMissing.length) {
     link.hidden = false;
     link.dataset.month = `${prev.getFullYear()}-${prev.getMonth()}`;
@@ -416,7 +417,7 @@ function renderSheet() {
   $('#sheet-holder').classList.toggle('zoomed', view.zoom);
   $('#btn-zoom').textContent = view.zoom ? 'Vue d’ensemble' : 'Agrandir';
 
-  const missing = missingDays(state.places, year, month, new Date());
+  const missing = missingDays(state.places, year, month, new Date(), state.reminder);
   const box = $('#missing');
   box.hidden = new Date(year, month, 1) > new Date();
   box.classList.toggle('complete', missing.length === 0);
@@ -578,9 +579,16 @@ async function renderSnapshots() {
     .map((s) => `<option value="${esc(s.key)}">Copie du ${esc(longDate(s.date))} : ${plural(s.count, 'lieu', 'lieux')}</option>`).join('');
 }
 
+function renderReminder() {
+  $('#rem-hour').textContent = hourLabel(state.reminder);
+  $('#btn-gcal').href = googleReminderUrl(state.reminder);
+}
+
 function renderSettings() {
   $('#set-name').value = state.name;
   $('#set-home').value = state.homeAddress ?? '';
+  $('#set-time').value = cleanTime(state.reminder);
+  renderReminder();
   $('#ios-card').hidden = !IS_IOS || IN_FRAME;
   renderSaveStatus();
   renderSnapshots();
@@ -727,7 +735,7 @@ function autoAsk() {
   const now = new Date();
   const key = localISO(now);
   if ($('#ask').open || state.places[key] || askedAt) return;
-  if (!isReminderWindow(REMINDER, now)) return;
+  if (!isReminderWindow(state.reminder, now)) return;
   askedAt = Date.now();
   openAsk(key);
 }
@@ -860,6 +868,15 @@ function bindEvents() {
     ensureRoutes();
     toast(state.homeAddress ? 'Adresse enregistrée : les distances vont être recalculées' : 'Adresse effacée');
   });
+  $('#set-time').addEventListener('change', async (e) => {
+    state.reminder = cleanTime(e.target.value);
+    e.target.value = state.reminder;
+    await save();
+    renderReminder();
+    renderToday();
+    toast(`Rappel à ${hourLabel(state.reminder)} : touche le bouton Google Agenda`);
+  });
+  $('#btn-gcal').addEventListener('click', () => renderReminder()); // date de départ à jour
   $('#btn-export').addEventListener('click', exportBackup);
   $('#btn-import').addEventListener('click', () => $('#import-file').click());
   $('#import-file').addEventListener('change', (e) => {

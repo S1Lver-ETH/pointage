@@ -217,6 +217,7 @@ h2 { font-size: 1.75rem; line-height: 1.15; }
   cursor: pointer;
   transition: transform 0.12s var(--ease), background-color 0.2s var(--ease), opacity 0.2s;
 }
+a.btn { text-decoration: none; text-align: center; }
 .btn svg { width: 20px; height: 20px; flex: none; }
 .btn:active { transform: scale(0.97); }
 .btn:disabled { opacity: 0.55; cursor: default; }

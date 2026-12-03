@@ -163,8 +163,13 @@
       </label>
 
       <div class="group">
-        <p class="section-title">Rappel de 11 h</p>
-        <p class="muted">Google Agenda te le rappelle du lundi au vendredi à 11 h, sauf les jours fériés. Quand tu ouvres l’app après 11 h, la question s’affiche toute seule.</p>
+        <p class="section-title">Rappel de <span id="rem-hour">11 h</span></p>
+        <label class="field">
+          <span>Heure du rappel</span>
+          <input type="time" id="set-time" value="11:00" step="300">
+        </label>
+        <a class="btn btn-primary" id="btn-gcal" href="https://calendar.google.com/" target="_blank" rel="noopener">Activer mes rappels dans Google Agenda</a>
+        <p class="muted">Du lundi au vendredi, sauf jours fériés : touche « Enregistrer » dans Google Agenda. Si tu changes l’heure, supprime l’ancien rappel et touche à nouveau le bouton. Quand tu ouvres l’app après l’heure, la question s’affiche toute seule.</p>
       </div>
 
       <div class="group">
