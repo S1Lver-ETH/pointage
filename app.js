@@ -6,6 +6,9 @@ import {
   emptyWorkdays, isReminderWindow, cleanPlace,
 } from './logic.js';
 import {
+  HOME_ADDRESS, cityKey, isCoordinates, monthTravel, totalTravel, geocode, routeKm,
+} from './travel.js';
+import {
   loadSaved, persist, askPersistentStorage, makeBackup, readBackup, mergeImport, listSnapshots,
 } from './store.js';
 
@@ -33,6 +36,77 @@ const IN_SAFARI_TAB = IS_IOS && !INSTALLED && !IN_FRAME;
 const IS_TOUCH = matchMedia('(pointer: coarse)').matches;
 
 let state = { ...DEFAULTS };
+const ROUTES_KEY = 'pointage:routes';
+const readRoutes = () => { try { return JSON.parse(localStorage.getItem(ROUTES_KEY) ?? '{}'); } catch { return {}; } };
+let routes = readRoutes(); // { city-key: km aller simple } ; { home: {lat, lon} }
+let routing = false;
+
+function writeRoutes() {
+  try { localStorage.setItem(ROUTES_KEY, JSON.stringify(routes)); } catch { /* stockage plein : recalcul plus tard */ }
+}
+
+// Calcule en arrière-plan la distance des villes notées pas encore connues. Une requête par seconde.
+async function ensureRoutes() {
+  if (routing || IN_FRAME) return;
+  const todo = [...new Set(Object.values(state.places))]
+    .filter((c) => c.toUpperCase() !== 'FERIE' && !isCoordinates(c) && routes[cityKey(c)] == null);
+  if (!todo.length) return;
+  routing = true;
+  try {
+    if (!routes.home) {
+      const h = await geocode(HOME_ADDRESS);
+      if (!h) return;
+      routes.home = h;
+    }
+    for (const city of todo) {
+      try {
+        const to = await geocode(`${city}, France`);
+        if (to) {
+          const km = await routeKm(routes.home, to);
+          if (km != null) routes[cityKey(city)] = km;
+        }
+      } catch {
+        return; // réseau indisponible : on réessaiera à la prochaine ouverture
+      }
+      writeRoutes();
+      renderTravel();
+      await new Promise((r) => setTimeout(r, 1100));
+    }
+  } finally {
+    writeRoutes();
+    routing = false;
+  }
+}
+
+function renderTravel() {
+  const box = $('#travel');
+  if (!box) return;
+  const g = totalTravel(state.places, routes);
+  $('#travel-total').textContent = `${g.total.toFixed(2).replace('.', ',')} €`;
+  $('#travel-total-detail').textContent = `${plural(g.days, 'jour de déplacement', 'jours de déplacement')} depuis le début${g.pending ? `, ${g.pending} en attente de distance` : ''}.`;
+  const { year, month } = view;
+  const t = monthTravel(state.places, year, month, routes);
+  const pending = t.rows.filter((r) => r.amount == null).length;
+  if (!t.rows.length) {
+    box.innerHTML = '<p class="muted">Aucun déplacement noté ce mois-ci.</p>';
+    return;
+  }
+  const rowsHtml = t.rows.map((r) => `<tr>
+      <td>${esc(shortDate(r.date))}</td>
+      <td>${esc(r.city)}</td>
+      <td class="num">${r.km == null ? '…' : r.km + ' km'}</td>
+      <td class="num">${r.amount == null ? 'à calculer' : r.amount.toFixed(2).replace('.', ',') + ' €'}</td>
+    </tr>`).join('');
+  box.innerHTML = `
+    <table class="travel-table">
+      <thead><tr><th>Jour</th><th>Lieu</th><th>Aller-retour</th><th>Indemnité</th></tr></thead>
+      <tbody>${rowsHtml}</tbody>
+      <tfoot><tr><th colspan="3">Total du mois</th><th class="num">${t.total.toFixed(2).replace('.', ',')} €</th></tr></tfoot>
+    </table>
+    <p class="muted small">Domicile : ${esc(HOME_ADDRESS)}. Distances par la route, aller-retour, barème SAS SICP.${pending ? ` ${pending} lieu(x) en attente de distance (connexion nécessaire).` : ''}</p>`;
+}
+
+
 let lastSave = null;
 let recover = null;
 let persisted = null;
@@ -215,6 +289,7 @@ async function setPlace(date, value) {
   const result = await save();
   renderToday();
   if (!$('#view-sheet').hidden) renderSheet();
+  ensureRoutes();
   if (!result.ok) {
     toast('Lieu noté, mais l’enregistrement a échoué. Exporte une copie dans Réglages.');
     return;
@@ -298,6 +373,9 @@ function renderSheet() {
   $('#sheet-holder').innerHTML = renderSheetSVG({ year, month, name: state.name, places: state.places, interactive: true });
   $('#sheet-holder').classList.toggle('zoomed', view.zoom);
   $('#btn-zoom').textContent = view.zoom ? 'Vue d’ensemble' : 'Agrandir';
+
+  renderTravel();
+  ensureRoutes();
 
   const missing = missingDays(state.places, year, month, new Date());
   const box = $('#missing');

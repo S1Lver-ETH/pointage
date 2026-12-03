@@ -481,3 +481,22 @@ dialog::backdrop { background: rgba(28, 26, 24, 0.42); }
   background: var(--surface);
   color: var(--ink);
 }
+
+/* --- Déplacements --- */
+.travel-block { display: flex; flex-direction: column; gap: 10px; padding-top: 18px; border-top: 1px solid var(--line); }
+.travel-table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+.travel-table th, .travel-table td { padding: 8px 6px; border-bottom: 1px solid var(--line); text-align: left; }
+.travel-table thead th { font-weight: 500; color: var(--muted); font-size: 0.85rem; }
+.travel-table tfoot th { padding-top: 12px; font-weight: 600; }
+.travel-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.travel-total {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 18px 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+#travel-total { font-weight: 400; font-size: 2rem; font-variant-numeric: tabular-nums; }
