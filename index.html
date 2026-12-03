@@ -154,7 +154,7 @@
 
       <label class="field">
         <span>Nom sur la feuille</span>
-        <input id="set-name" autocomplete="name" autocapitalize="characters" enterkeyhint="done" placeholder="NOM Prénom">
+        <input id="set-name" class="caps" autocomplete="name" autocapitalize="characters" enterkeyhint="done" placeholder="NOM Prénom">
       </label>
 
       <label class="field">
@@ -250,6 +250,28 @@
         <span class="spacer"></span>
         <button type="button" class="btn btn-outline" id="ask-cancel">Annuler</button>
         <button type="submit" class="btn btn-primary">Valider</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="welcome" aria-labelledby="welcome-title">
+    <form id="welcome-form">
+      <div class="grabber" aria-hidden="true"></div>
+      <h2 id="welcome-title">Bienvenue sur Pointage</h2>
+      <p class="muted">Chaque jour, note où tu travailles : ta feuille de pointage et tes indemnités de déplacement se remplissent toutes seules.</p>
+      <p class="muted">Pour commencer, indique ton nom et ton prénom en majuscules, puis l’adresse d’où tu pars pour tes déplacements.</p>
+      <label class="field">
+        <span>NOM Prénom (en majuscules)</span>
+        <input id="w-name" class="caps" autocomplete="name" autocapitalize="characters" enterkeyhint="next" placeholder="DUPONT JEAN">
+      </label>
+      <label class="field">
+        <span>Adresse de départ</span>
+        <input id="w-home" autocomplete="street-address" enterkeyhint="done" placeholder="N°, rue, code postal, ville">
+      </label>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-outline" id="w-later">Plus tard</button>
+        <span class="spacer"></span>
+        <button type="submit" class="btn btn-primary">Enregistrer</button>
       </div>
     </form>
   </dialog>

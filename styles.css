@@ -403,7 +403,10 @@ dialog::backdrop { background: rgba(28, 26, 24, 0.42); }
   dialog { margin: auto; border-radius: 24px; }
 }
 
-#ask-form { display: flex; flex-direction: column; gap: 14px; }
+#ask-form, #welcome-form { display: flex; flex-direction: column; gap: 14px; }
+#welcome-form h2 { font-size: 2rem; }
+#welcome-form .muted { margin: 0; }
+.caps { text-transform: uppercase; }
 .grabber { width: 40px; height: 4px; border-radius: 4px; background: var(--line-strong); margin: 0 auto 4px; }
 #ask-form .date-line { margin-bottom: -10px; }
 #ask-form h2 { font-size: 2rem; }

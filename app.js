@@ -18,6 +18,7 @@ const DEFAULTS = {
   lastAutoAsk: '',
   lastExport: 0,
   homeAddress: '',
+  welcomed: false,
   recoverIgnored: [],
   deleted: {},
   clearedAt: 0,
@@ -826,6 +827,24 @@ function bindEvents() {
   });
   $('#btn-pdf').addEventListener('click', downloadPdf);
 
+  // Nom toujours en majuscules, dès la frappe.
+  for (const id of ['#set-name', '#w-name']) {
+    $(id).addEventListener('input', (e) => {
+      const el = e.target;
+      const pos = el.selectionStart;
+      el.value = el.value.toUpperCase();
+      el.setSelectionRange(pos, pos);
+    });
+  }
+  $('#welcome-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    closeWelcome(true);
+  });
+  $('#w-later').addEventListener('click', () => closeWelcome(false));
+  $('#welcome').addEventListener('cancel', (e) => {
+    e.preventDefault();
+    closeWelcome(false);
+  });
   $('#set-name').addEventListener('change', async (e) => {
     state.name = e.target.value.trim().toUpperCase();
     e.target.value = state.name;
@@ -878,6 +897,30 @@ function placeCredits() {
   if ('ResizeObserver' in window) new ResizeObserver(set).observe(tabs);
 }
 
+// Première ouverture : bienvenue, nom en majuscules et adresse de départ.
+function showWelcome() {
+  $('#w-name').value = state.name ?? '';
+  $('#w-home').value = state.homeAddress ?? '';
+  $('#welcome').showModal();
+  $('#w-name').focus();
+}
+
+async function closeWelcome(saveFields) {
+  if (saveFields) {
+    state.name = $('#w-name').value.trim().replace(/\s+/g, ' ').toUpperCase();
+    const home = $('#w-home').value.trim().replace(/\s+/g, ' ').slice(0, 160);
+    const homeChanged = home !== (state.homeAddress ?? '');
+    state.homeAddress = home;
+    if (homeChanged) syncRoutesHome();
+  }
+  state.welcomed = true;
+  $('#welcome').close();
+  await save();
+  renderToday();
+  ensureRoutes();
+  if (saveFields) toast('C’est enregistré. Tu peux les changer dans Réglages.');
+}
+
 async function init() {
   placeCredits();
   // Rien n'est cliquable tant que les lieux enregistrés ne sont pas relus : aucune sauvegarde ne peut écraser le mois.
@@ -900,7 +943,10 @@ async function init() {
     renderToday();
     showView(viewFromHash(), { push: false });
     if (loaded.restoredFrom) toast(`Tes lieux ont été récupérés depuis la copie du ${longDate(loaded.restoredFrom)}.`);
-    if (!handleDeepLink()) autoAsk();
+    if (!handleDeepLink()) {
+      if (!state.welcomed) showWelcome();
+      else autoAsk();
+    }
   } catch {
     toast('Un problème est survenu au démarrage : ferme et rouvre l’app.');
   } finally {
