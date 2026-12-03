@@ -503,3 +503,5 @@ dialog::backdrop { background: rgba(28, 26, 24, 0.42); }
 
 .more-toggle { align-self: flex-start; font-weight: 500; color: var(--ink-2); text-decoration: none; }
 .ask-extra { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+.credits { margin: 36px 0 0; text-align: center; color: var(--muted); font-size: 0.82rem; letter-spacing: 0.02em; }
