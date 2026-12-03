@@ -6,7 +6,7 @@ import {
   emptyWorkdays, isReminderWindow, cleanPlace,
 } from './logic.js';
 import {
-  HOME_ADDRESS, cityKey, isCoordinates, monthTravel, totalTravel, geocode, routeKm,
+  cityKey, isCoordinates, monthTravel, totalTravel, geocode, routeKm,
 } from './travel.js';
 import {
   loadSaved, persist, askPersistentStorage, makeBackup, readBackup, mergeImport, listSnapshots,
@@ -17,6 +17,7 @@ const DEFAULTS = {
   name: globalThis.POINTAGE_DEFAULT_NAME ?? '',
   lastAutoAsk: '',
   lastExport: 0,
+  homeAddress: '',
   recoverIgnored: [],
   deleted: {},
   clearedAt: 0,
@@ -38,24 +39,37 @@ const IS_TOUCH = matchMedia('(pointer: coarse)').matches;
 let state = { ...DEFAULTS };
 const ROUTES_KEY = 'pointage:routes';
 const readRoutes = () => { try { return JSON.parse(localStorage.getItem(ROUTES_KEY) ?? '{}'); } catch { return {}; } };
-let routes = readRoutes(); // { city-key: km aller simple } ; { home: {lat, lon} }
+let routes = readRoutes(); // { _home: adresse, home: {lat, lon}, city-key: km aller simple }
 let routing = false;
 
 function writeRoutes() {
   try { localStorage.setItem(ROUTES_KEY, JSON.stringify(routes)); } catch { /* stockage plein : recalcul plus tard */ }
 }
 
+// Les distances gardées ne valent que pour l'adresse de départ actuelle.
+function syncRoutesHome() {
+  const home = state.homeAddress ?? '';
+  if (routes._home !== home) {
+    routes = { _home: home };
+    writeRoutes();
+  }
+}
+
 // Calcule en arrière-plan la distance des villes notées pas encore connues. Une requête par seconde.
 async function ensureRoutes() {
-  if (routing || IN_FRAME) return;
+  if (routing || IN_FRAME || !state.homeAddress) return;
+  syncRoutesHome();
   const todo = [...new Set(Object.values(state.places))]
     .filter((c) => c.toUpperCase() !== 'FERIE' && !isCoordinates(c) && routes[cityKey(c)] == null);
   if (!todo.length) return;
   routing = true;
   try {
     if (!routes.home) {
-      const h = await geocode(HOME_ADDRESS);
-      if (!h) return;
+      const h = await geocode(state.homeAddress);
+      if (!h) {
+        toast('Adresse de départ introuvable : vérifie-la dans Réglages.');
+        return;
+      }
       routes.home = h;
     }
     for (const city of todo) {
@@ -81,12 +95,17 @@ async function ensureRoutes() {
 function renderTravel() {
   const box = $('#travel');
   if (!box) return;
+  syncRoutesHome();
   const g = totalTravel(state.places, routes);
   $('#travel-total').textContent = `${g.total.toFixed(2).replace('.', ',')} €`;
   $('#travel-total-detail').textContent = `${plural(g.days, 'jour de déplacement', 'jours de déplacement')} depuis le début${g.pending ? `, ${g.pending} en attente de distance` : ''}.`;
   const { year, month } = view;
   const t = monthTravel(state.places, year, month, routes);
   const pending = t.rows.filter((r) => r.amount == null).length;
+  if (!state.homeAddress) {
+    box.innerHTML = '<p class="muted">Ajoute ton adresse de départ dans Réglages pour calculer les indemnités.</p>';
+    return;
+  }
   if (!t.rows.length) {
     box.innerHTML = '<p class="muted">Aucun déplacement noté ce mois-ci.</p>';
     return;
@@ -103,7 +122,7 @@ function renderTravel() {
       <tbody>${rowsHtml}</tbody>
       <tfoot><tr><th colspan="3">Total du mois</th><th class="num">${t.total.toFixed(2).replace('.', ',')} €</th></tr></tfoot>
     </table>
-    <p class="muted small">Domicile : ${esc(HOME_ADDRESS)}. Distances par la route, aller-retour, barème SAS SICP.${pending ? ` ${pending} lieu(x) en attente de distance (connexion nécessaire).` : ''}</p>`;
+    <p class="muted small">Départ : ${esc(state.homeAddress)}. Distances par la route, aller-retour, barème SAS SICP.${pending ? ` ${pending} lieu(x) en attente de distance (connexion nécessaire).` : ''}</p>`;
 }
 
 
@@ -556,6 +575,7 @@ async function renderSnapshots() {
 
 function renderSettings() {
   $('#set-name').value = state.name;
+  $('#set-home').value = state.homeAddress ?? '';
   $('#ios-card').hidden = !IS_IOS || IN_FRAME;
   renderSaveStatus();
   renderSnapshots();
@@ -598,8 +618,9 @@ async function mergeInto(places, what) {
 
 async function importBackup(file) {
   try {
-    const { name, places, details } = readBackup(await file.text());
+    const { name, places, details, homeAddress } = readBackup(await file.text());
     if (!state.name && name) state.name = name;
+    if (!state.homeAddress && homeAddress) state.homeAddress = homeAddress;
     state.details = { ...details, ...(state.details ?? {}) }; // le téléphone garde ses propres saisies
     await mergeInto(places, 'Copie importée');
   } catch (err) {
@@ -806,6 +827,14 @@ function bindEvents() {
     renderToday();
     toast('Nom enregistré');
   });
+  $('#set-home').addEventListener('change', async (e) => {
+    state.homeAddress = e.target.value.trim().replace(/\s+/g, ' ').slice(0, 160);
+    e.target.value = state.homeAddress;
+    await save();
+    syncRoutesHome(); // nouvelle adresse : toutes les distances sont recalculées
+    ensureRoutes();
+    toast(state.homeAddress ? 'Adresse enregistrée : les distances vont être recalculées' : 'Adresse effacée');
+  });
   $('#btn-export').addEventListener('click', exportBackup);
   $('#btn-import').addEventListener('click', () => $('#import-file').click());
   $('#import-file').addEventListener('change', (e) => {
@@ -835,7 +864,16 @@ function readLocalState() {
   }
 }
 
+// Les crédits se posent juste au-dessus de la barre d'onglets, quelle que soit sa hauteur réelle.
+function placeCredits() {
+  const tabs = $('.tabs');
+  const set = () => document.documentElement.style.setProperty('--tabs-h', `${tabs.offsetHeight}px`);
+  set();
+  if ('ResizeObserver' in window) new ResizeObserver(set).observe(tabs);
+}
+
 async function init() {
+  placeCredits();
   // Rien n'est cliquable tant que les lieux enregistrés ne sont pas relus : aucune sauvegarde ne peut écraser le mois.
   document.body.classList.add('loading');
   let loaded = { state: null, restoredFrom: null, recover: null, dbOk: true };

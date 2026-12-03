@@ -2,7 +2,6 @@
 // Le calcul se fait dans la page (sur le téléphone) : distances par la route via OpenStreetMap (adresse -> coordonnées)
 // et OSRM (itinéraire). Les distances sont gardées dans state.routes, une seule fois par ville.
 
-export const HOME_ADDRESS = '4 Avenue du Régiment Maisonneuve, 14123 Ifs, France';
 
 // Tranches appliquées au kilométrage aller-retour (en km entiers).
 export const BAREME = [

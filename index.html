@@ -140,6 +140,11 @@
         <input id="set-name" autocomplete="name" autocapitalize="characters" enterkeyhint="done" placeholder="NOM Prénom">
       </label>
 
+      <label class="field">
+        <span>Adresse de départ (calcul des déplacements)</span>
+        <input id="set-home" autocomplete="street-address" enterkeyhint="done" placeholder="N°, rue, code postal, ville">
+      </label>
+
       <div class="group">
         <p class="section-title">Rappel de 11 h</p>
         <p class="muted">Google Agenda te le rappelle du lundi au vendredi à 11 h, sauf les jours fériés. Quand tu ouvres l’app après 11 h, la question s’affiche toute seule.</p>
@@ -178,8 +183,9 @@
         <button type="button" class="btn btn-outline btn-danger" id="btn-reset">Effacer…</button>
       </div>
     </section>
-    <p class="credits">Application créée par Nathan Aubert</p>
   </main>
+
+  <p class="credits">Application créée par Nathan Aubert</p>
 
   <nav class="tabs" aria-label="Navigation">
     <button type="button" data-view="today" aria-current="page">

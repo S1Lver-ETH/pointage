@@ -97,6 +97,7 @@ export function makeBackup(state, now = new Date()) {
     name: state.name ?? '',
     places: state.places ?? {},
     details: state.details ?? {},
+    homeAddress: state.homeAddress ?? '',
   }, null, 2);
 }
 
@@ -111,7 +112,8 @@ export function readBackup(text) {
     throw new Error('Ce fichier n’est pas une sauvegarde Pointage.');
   }
   const details = data.details && typeof data.details === 'object' ? data.details : {};
-  return { name: typeof data.name === 'string' ? data.name : '', places: cleanPlaces(data.places), details };
+  const homeAddress = typeof data.homeAddress === 'string' ? data.homeAddress : '';
+  return { name: typeof data.name === 'string' ? data.name : '', places: cleanPlaces(data.places), details, homeAddress };
 }
 
 export function snapshotsToDrop(keys, todayISO, keepDays = KEEP_DAYS) {
