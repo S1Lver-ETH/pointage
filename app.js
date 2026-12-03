@@ -14,7 +14,9 @@ const DEFAULTS = {
   name: globalThis.POINTAGE_DEFAULT_NAME ?? '',
   lastAutoAsk: '',
   lastExport: 0,
-  recoverDismissed: '',
+  recoverIgnored: [],
+  deleted: {},
+  clearedAt: 0,
   savedAt: 0,
 };
 
@@ -38,6 +40,9 @@ const now0 = new Date();
 const view = { year: now0.getFullYear(), month: now0.getMonth(), zoom: false };
 let toastTimer = null;
 let saveChain = Promise.resolve();
+let mergeDbOnNextSave = false; // IndexedDB illisible au démarrage : fusionner avec sa copie à la prochaine sauvegarde
+let askedAt = 0; // question automatique déjà posée dans cette session
+let hiddenAt = 0;
 
 // --- Utilitaires -------------------------------------------------------------
 
@@ -62,7 +67,9 @@ function toast(message) {
 // Les sauvegardes passent une par une, dans l'ordre : deux saisies rapprochées ne se marchent pas dessus.
 function save() {
   const run = saveChain.then(async () => {
-    lastSave = await persist(state);
+    lastSave = await persist(state, { mergeDb: mergeDbOnNextSave });
+    if (mergeDbOnNextSave && lastSave.places) state.places = { ...lastSave.places };
+    mergeDbOnNextSave = false;
     state.savedAt = lastSave.savedAt;
     renderSaveStatus();
     return lastSave;
@@ -97,9 +104,7 @@ function viewFromHash() {
 
 // --- Aujourd'hui -------------------------------------------------------------
 
-function recoverKey(r) {
-  return r ? `${r.date}:${r.days.join(',')}` : '';
-}
+const recoverDays = () => (recover?.days ?? []).filter((d) => !state.places[d] && !(state.recoverIgnored ?? []).includes(d));
 
 function needsExportReminder(now) {
   const count = Object.keys(state.places).length;
@@ -144,19 +149,29 @@ function renderToday() {
   $('#progress-text').textContent = `${prog.done} sur ${prog.due} jours notés`;
   $('#progress-bar').style.width = `${prog.due ? Math.round((prog.done / prog.due) * 100) : 0}%`;
   $('#progress-bar').parentElement.classList.toggle('full', prog.due > 0 && prog.done === prog.due);
-  $('#head-progress').textContent = `${prog.done} / ${prog.total}`;
+  $('#head-progress').textContent = `${prog.filled} / ${prog.total}`;
 
   // Le jour même est déjà rappelé par la carte du haut : le lien ne compte que les autres jours.
-  const others = missingDays(state.places, now.getFullYear(), now.getMonth(), now).filter((d) => d !== key);
+  // En début de mois, les jours oubliés du mois précédent passent en premier (sa feuille est à rendre).
   const link = $('#missing-link');
-  link.hidden = others.length === 0;
-  link.textContent = `${plural(others.length, 'jour reste', 'jours restent')} sans lieu ce mois-ci`;
+  const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const prevMissing = now.getDate() <= 10 ? missingDays(state.places, prev.getFullYear(), prev.getMonth(), now) : [];
+  const others = missingDays(state.places, now.getFullYear(), now.getMonth(), now).filter((d) => d !== key);
+  if (prevMissing.length) {
+    link.hidden = false;
+    link.dataset.month = `${prev.getFullYear()}-${prev.getMonth()}`;
+    link.textContent = `${plural(prevMissing.length, 'jour reste', 'jours restent')} sans lieu en ${MONTH_NAMES[prev.getMonth()].toLowerCase()}`;
+  } else {
+    link.hidden = others.length === 0;
+    link.dataset.month = `${now.getFullYear()}-${now.getMonth()}`;
+    link.textContent = `${plural(others.length, 'jour reste', 'jours restent')} sans lieu ce mois-ci`;
+  }
 
-  const showRecover = recover && recoverKey(recover) !== state.recoverDismissed;
-  $('#recover-row').hidden = !showRecover;
-  if (showRecover) {
-    const list = recover.days.slice(0, 4).map(shortDate).join(', ') + (recover.days.length > 4 ? '…' : '');
-    $('#recover-text').textContent = `${plural(recover.days.length, 'jour noté', 'jours notés')} dans tes copies datées ${recover.days.length > 1 ? 'manquent' : 'manque'} maintenant (${list}).`;
+  const rec = recoverDays();
+  $('#recover-row').hidden = rec.length === 0;
+  if (rec.length) {
+    const list = rec.slice(0, 4).map(shortDate).join(', ') + (rec.length > 4 ? '…' : '');
+    $('#recover-text').textContent = `${plural(rec.length, 'jour noté', 'jours notés')} dans tes copies datées ${rec.length > 1 ? 'manquent' : 'manque'} maintenant (${list}).`;
   }
   $('#export-row').hidden = !needsExportReminder(now);
   $('#name-hint').hidden = Boolean(state.name.trim());
@@ -189,8 +204,14 @@ function openAsk(date, mode) {
 async function setPlace(date, value) {
   const v = cleanPlace(value);
   const had = Boolean(state.places[date]);
-  if (v) state.places[date] = v;
-  else delete state.places[date];
+  state.deleted ??= {};
+  if (v) {
+    state.places[date] = v;
+    delete state.deleted[date];
+  } else if (had) {
+    delete state.places[date];
+    state.deleted[date] = Date.now(); // effacement volontaire : ne revient pas depuis une copie
+  }
   const result = await save();
   renderToday();
   if (!$('#view-sheet').hidden) renderSheet();
@@ -238,6 +259,7 @@ async function locate() {
   }
   const token = ++locateToken;
   const date = dlg.dataset.date;
+  $('#ask-input').dataset.touched = ''; // demande explicite : le résultat remplacera ce qui est tapé
   // Le résultat n'est utilisé que si la fenêtre est toujours ouverte, pour le même jour, sans saisie entre-temps.
   const stillValid = () => token === locateToken && dlg.open && dlg.dataset.date === date && !$('#ask-input').dataset.touched;
   btn.disabled = true;
@@ -491,16 +513,19 @@ async function restoreSnapshot() {
   if (snap) await mergeInto(snap.places, `Copie du ${longDate(snap.date)}`);
 }
 
-async function recoverDays() {
-  if (!recover) return;
-  const places = Object.fromEntries(recover.days.map((d) => [d, recover.places[d]]));
+async function restoreRecovered() {
+  const days = recoverDays();
+  if (!days.length) return;
+  const places = Object.fromEntries(days.map((d) => [d, recover.places[d]]));
+  for (const d of days) delete state.deleted?.[d];
   await mergeInto(places, 'Jours retrouvés');
   recover = null;
   renderToday();
 }
 
 function dismissRecover() {
-  state.recoverDismissed = recoverKey(recover);
+  state.recoverIgnored = [...new Set([...(state.recoverIgnored ?? []), ...recoverDays()])];
+  recover = null;
   save();
   renderToday();
 }
@@ -526,6 +551,9 @@ async function resetPlaces() {
   if (nowMs - resetArmedAt < 800) return;
   resetArmedAt = 0;
   state.places = {};
+  state.deleted = {};
+  state.clearedAt = Date.now(); // les copies plus anciennes ne reviennent pas toutes seules
+  recover = null;
   await save();
   btn.textContent = 'Effacer…';
   btn.classList.remove('armed');
@@ -547,7 +575,10 @@ function handleDeepLink() {
   const place = cleanPlace(params.get('place'));
   const lat = Number(params.get('lat'));
   const lon = Number(params.get('lon'));
-  if (place) {
+  if (IN_SAFARI_TAB && (place || params.has('lat'))) {
+    // Dans Safari, rien ne serait visible dans l'app installée : on n'enregistre pas.
+    toast('Ouvre l’app Pointage depuis son icône pour noter ce lieu : Safari a des données séparées.');
+  } else if (place) {
     setPlace(ask, place);
   } else if (params.has('lat') && Number.isFinite(lat) && Number.isFinite(lon)) {
     reverseGeocode(lat, lon).then((city) => (city ? setPlace(ask, city) : openAsk(ask)));
@@ -564,13 +595,14 @@ function handleDeepLink() {
 
 // À l'ouverture de l'app après 11 h, un jour travaillé sans lieu : la question s'affiche.
 // Si on la ferme sans répondre, elle revient à la prochaine ouverture de l'app.
+// Une fois par ouverture : si on la ferme sans répondre, elle ne revient qu'à la prochaine ouverture de l'app
+// (après au moins 5 minutes en arrière-plan), jamais toute seule pendant qu'on s'en sert.
 function autoAsk() {
   const now = new Date();
   const key = localISO(now);
-  if ($('#ask').open || state.places[key] || state.lastAutoAsk === key) return;
+  if ($('#ask').open || state.places[key] || askedAt) return;
   if (!isReminderWindow(REMINDER, now)) return;
-  state.lastAutoAsk = key;
-  showView('today');
+  askedAt = Date.now();
   openAsk(key);
 }
 
@@ -588,7 +620,14 @@ function bindEvents() {
     const chip = e.target.closest('[data-place]');
     if (chip) setPlace(today(), chip.dataset.place);
   });
-  $('#missing-link').addEventListener('click', () => showView('sheet'));
+  $('#missing-link').addEventListener('click', (e) => {
+    const [y, m] = (e.currentTarget.dataset.month ?? '').split('-').map(Number);
+    if (Number.isFinite(y) && Number.isFinite(m)) {
+      view.year = y;
+      view.month = m;
+    }
+    showView('sheet');
+  });
   $('#safari-banner').addEventListener('click', () => {
     showView('settings');
     setTimeout(() => $('#ios-card').scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
@@ -598,7 +637,7 @@ function bindEvents() {
     setTimeout(() => $('#set-name').focus(), 80);
   });
   $('#export-row').addEventListener('click', () => showView('settings'));
-  $('#recover-yes').addEventListener('click', recoverDays);
+  $('#recover-yes').addEventListener('click', restoreRecovered);
   $('#recover-no').addEventListener('click', dismissRecover);
 
   const dlg = $('#ask');
@@ -633,8 +672,6 @@ function bindEvents() {
   });
   dlg.addEventListener('close', () => {
     locateToken++;
-    const key = localISO(new Date());
-    if (dlg.dataset.date === key && !state.places[key]) state.lastAutoAsk = '';
     renderToday();
   });
 
@@ -672,32 +709,51 @@ function bindEvents() {
   $('#btn-reset').addEventListener('click', resetPlaces);
 
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'visible') return;
+    if (document.visibilityState !== 'visible') {
+      hiddenAt = Date.now();
+      return;
+    }
+    if (hiddenAt && Date.now() - hiddenAt > 5 * 60 * 1000) askedAt = 0; // nouvelle ouverture de l'app
     renderToday();
     autoAsk();
   });
 }
 
+function readLocalState() {
+  try {
+    return JSON.parse(localStorage.getItem('pointage:v2') ?? 'null');
+  } catch {
+    return null;
+  }
+}
+
 async function init() {
-  // Polices chargées sans bloquer l'affichage (au cas où l'attribut onload serait ignoré).
-  $$('link[media="print"][href*="fonts.googleapis"]').forEach((l) => { l.media = 'all'; });
   // Rien n'est cliquable tant que les lieux enregistrés ne sont pas relus : aucune sauvegarde ne peut écraser le mois.
   document.body.classList.add('loading');
-  let loaded = { state: null, restoredFrom: null, recover: null };
+  let loaded = { state: null, restoredFrom: null, recover: null, dbOk: true };
   try {
-    loaded = await loadSaved();
+    // 4 s au plus : si IndexedDB est figé, on démarre sur la copie locale et on fusionnera à la première sauvegarde.
+    loaded = await Promise.race([
+      loadSaved(),
+      new Promise((resolve) => setTimeout(() => resolve({ state: readLocalState(), restoredFrom: null, recover: null, dbOk: false }), 4000)),
+    ]);
   } catch {
-    // stockage illisible : on démarre vide, sans rien écraser tant que l'utilisateur n'a rien noté
+    loaded = { state: readLocalState(), restoredFrom: null, recover: null, dbOk: false };
   }
-  state = { ...DEFAULTS, ...(loaded.state ?? {}), places: { ...(loaded.state?.places ?? {}) } };
-  recover = loaded.recover;
-  bindEvents();
-  document.body.classList.remove('loading');
-  if (loaded.restoredFrom) toast(`Tes lieux ont été récupérés depuis la copie du ${longDate(loaded.restoredFrom)}.`);
-
-  renderToday();
-  showView(viewFromHash(), { push: false });
-  if (!handleDeepLink()) autoAsk();
+  try {
+    state = { ...DEFAULTS, ...(loaded.state ?? {}), places: { ...(loaded.state?.places ?? {}) } };
+    mergeDbOnNextSave = !loaded.dbOk;
+    recover = loaded.recover;
+    bindEvents();
+    renderToday();
+    showView(viewFromHash(), { push: false });
+    if (loaded.restoredFrom) toast(`Tes lieux ont été récupérés depuis la copie du ${longDate(loaded.restoredFrom)}.`);
+    if (!handleDeepLink()) autoAsk();
+  } catch {
+    toast('Un problème est survenu au démarrage : ferme et rouvre l’app.');
+  } finally {
+    document.body.classList.remove('loading');
+  }
   askPersistentStorage().then((p) => {
     persisted = p;
     renderSaveStatus();
@@ -706,10 +762,7 @@ async function init() {
   if ('serviceWorker' in navigator && location.protocol !== 'file:' && !IN_FRAME) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
-  setInterval(() => {
-    renderToday();
-    autoAsk();
-  }, 60 * 1000);
+  setInterval(renderToday, 60 * 1000);
 }
 
 init();

@@ -29,14 +29,30 @@ export function cleanPlaces(raw) {
 }
 
 // Fusion jour par jour : un lieu présent dans une seule copie est gardé ; en cas de conflit, la plus récente gagne.
+// Les effacements volontaires sont respectés : un jour effacé (deleted) ou tout effacé (clearedAt)
+// ne revient pas depuis une copie plus ancienne que l'effacement.
 export function mergeSaved(...candidates) {
   const valid = candidates.filter(isSaved).sort((a, b) => (a.savedAt ?? 0) - (b.savedAt ?? 0));
   if (!valid.length) return null;
   const newest = valid.at(-1);
   const places = {};
-  for (const c of valid) Object.assign(places, cleanPlaces(c.places));
+  const source = {};
+  const deleted = {};
+  let clearedAt = 0;
+  for (const c of valid) {
+    for (const [d, v] of Object.entries(cleanPlaces(c.places))) {
+      places[d] = v;
+      source[d] = c.savedAt ?? 0;
+    }
+    for (const [d, t] of Object.entries(c.deleted ?? {})) deleted[d] = Math.max(deleted[d] ?? 0, Number(t) || 0);
+    clearedAt = Math.max(clearedAt, Number(c.clearedAt) || 0);
+  }
+  for (const d of Object.keys(places)) {
+    if ((deleted[d] && deleted[d] >= source[d]) || (clearedAt && source[d] < clearedAt)) delete places[d];
+  }
+  for (const d of Object.keys(deleted)) if (places[d]) delete deleted[d];
   const { restored, ...rest } = newest;
-  return { ...rest, places };
+  return { ...rest, places, deleted, clearedAt };
 }
 
 // Import d'une copie : on ajoute les jours absents ; un jour déjà noté sur le téléphone n'est pas remplacé.
@@ -61,11 +77,12 @@ export function missingFrom(current, snapshot) {
 
 // Jours présents dans au moins une copie datée mais absents maintenant ; valeur prise dans la copie la plus récente.
 // `snaps` est trié de la plus récente à la plus ancienne.
-export function findRecoverable(current, snaps) {
+export function findRecoverable(current, snaps, { deleted = {}, clearedAt = 0, ignored = [] } = {}) {
   const places = {};
   for (const snap of snaps) {
+    if (clearedAt && (snap.savedAt ?? 0) < clearedAt) continue;
     for (const [d, v] of Object.entries(cleanPlaces(snap.places))) {
-      if (!current[d] && !places[d]) places[d] = v;
+      if (!current[d] && !places[d] && !deleted[d] && !ignored.includes(d)) places[d] = v;
     }
   }
   const days = Object.keys(places).sort();
@@ -180,7 +197,11 @@ async function withStore(mode, fn, retry = true) {
   });
 }
 
-const idbGet = async (key) => (await withStore('readonly', (s) => s.get(key)))?.value ?? null;
+const idbRead = async (key) => {
+  const r = await withStore('readonly', (s) => s.get(key));
+  return r ? { ok: true, value: r.value ?? null } : { ok: false, value: null };
+};
+const idbGet = async (key) => (await idbRead(key)).value;
 const idbPut = async (key, value) => (await withStore('readwrite', (s) => s.put(value, key))) !== null;
 const idbKeys = async () => (await withStore('readonly', (s) => s.getAllKeys()))?.value ?? [];
 const idbDelete = async (key) => (await withStore('readwrite', (s) => s.delete(key))) !== null;
@@ -216,16 +237,17 @@ export async function listSnapshots() {
   const out = [];
   for (const key of keys) {
     const snap = await idbGet(key);
-    if (snap?.places) out.push({ key, date: key.slice(5), count: Object.keys(snap.places).length, places: snap.places });
+    if (snap?.places) out.push({ key, date: key.slice(5), savedAt: snap.savedAt ?? 0, count: Object.keys(snap.places).length, places: snap.places });
   }
   return out;
 }
 
 // Relit et fusionne les deux copies, répare celle qui manque, et signale les jours qu'une copie datée
 // contient encore alors qu'ils ont disparu.
-export async function loadSaved() {
+export async function loadSaved({ ignored = [] } = {}) {
   const local = readLocal(STORAGE_KEY);
-  const fromDb = await idbGet('state');
+  const dbRead = await idbRead('state');
+  const fromDb = dbRead.value;
   let best = mergeSaved(local, fromDb);
   let restoredFrom = null;
 
@@ -241,7 +263,8 @@ export async function loadSaved() {
 
   const snaps = await listSnapshots();
   const lastFull = snaps.find((s) => s.count > 0) ?? null;
-  if (countOf(best) === 0 && lastFull) {
+  // Récupération automatique seulement si rien n'a été effacé volontairement.
+  if (countOf(best) === 0 && lastFull && !best?.clearedAt) {
     best = { ...(best ?? {}), places: { ...lastFull.places }, savedAt: best?.savedAt ?? 0 };
     restoredFrom = lastFull.date;
   }
@@ -250,33 +273,41 @@ export async function loadSaved() {
   if (best) {
     const stamp = best.savedAt ?? 0;
     if (!local || (local.savedAt ?? -1) < stamp || countOf(local) < countOf(best)) writeLocal({ ...best, savedAt: stamp });
-    if (!fromDb || (fromDb.savedAt ?? -1) < stamp || countOf(fromDb) < countOf(best)) await idbPut('state', { ...best, savedAt: stamp });
+    // IndexedDB n'est réparé que si sa lecture a réussi (une lecture expirée n'est pas une copie absente).
+    if (dbRead.ok && (!fromDb || (fromDb.savedAt ?? -1) < stamp || countOf(fromDb) < countOf(best))) await idbPut('state', { ...best, savedAt: stamp });
   }
 
-  const recover = best ? findRecoverable(best.places, snaps) : null;
-  return { state: best, restoredFrom, recover: recover?.days.length ? recover : null };
+  const recover = best ? findRecoverable(best.places, snaps, { deleted: best.deleted, clearedAt: best.clearedAt, ignored }) : null;
+  return { state: best, restoredFrom, recover: recover?.days.length ? recover : null, dbOk: dbRead.ok };
 }
 
-// Enregistre partout et relit pour vérifier. La copie datée du jour est prise une seule fois,
-// avant la première modification de la journée : elle garde l'état de la veille.
-export async function persist(state) {
+// Le localStorage est écrit tout de suite, avant toute attente : si l'app est fermée juste après, le lieu est déjà sauvé.
+// La copie datée du jour est prise une seule fois, avec l'état d'avant la première modification de la journée.
+// Si la lecture d'IndexedDB avait échoué au démarrage (mergeDb), on fusionne d'abord avec sa copie.
+export async function persist(state, { mergeDb = false } = {}) {
   const { restored, ...clean } = state;
   const savedAt = Date.now();
-  const record = { ...clean, savedAt };
+  let record = { ...clean, savedAt };
+  const prevLocal = readLocal(STORAGE_KEY);
+  const local = writeLocal(record);
+
+  const fromDb = await idbGet('state');
+  if (mergeDb && fromDb) {
+    record = { ...mergeSaved({ ...fromDb, savedAt: Math.min(fromDb.savedAt ?? 0, savedAt - 1) }, record), savedAt };
+    writeLocal(record);
+  }
   const today = todayISO();
   const snapKey = `snap:${today}`;
-
-  const previous = pickNewest(readLocal(STORAGE_KEY), await idbGet('state'));
   if (!(await idbGet(snapKey))) {
+    const previous = pickNewest(prevLocal, fromDb);
     const base = countOf(previous) > 0 ? previous : record;
     await idbPut(snapKey, { savedAt: base.savedAt ?? savedAt, places: base.places });
   }
-
-  const local = writeLocal(record);
   const db = (await idbPut('state', record)) && (await idbGet('state'))?.savedAt === savedAt;
 
-  for (const key of snapshotsToDrop(await idbKeys(), today)) await idbDelete(key);
-  return { savedAt, local, db, ok: local || db, count: Object.keys(record.places).length };
+  // Ménage des vieilles copies, sans faire attendre la saisie suivante.
+  idbKeys().then((keys) => Promise.all(snapshotsToDrop(keys, today).map(idbDelete))).catch(() => {});
+  return { savedAt, local, db, ok: local || db, count: Object.keys(record.places).length, places: record.places };
 }
 
 // Demande au navigateur de ne jamais effacer ces données pour gagner de la place.
