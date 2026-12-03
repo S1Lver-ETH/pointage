@@ -105,7 +105,7 @@ function lieuText(raw, x, rowCenter, maxW) {
  * @param {{year:number, month:number, name?:string, places?:Record<string,string>, interactive?:boolean}} opts
  * @returns {string} balisage SVG de la feuille
  */
-export function renderSheetSVG({ year, month, name = '', places = {}, interactive = false }) {
+export function renderSheetSVG({ year, month, name = '', places = {}, details = {}, interactive = false }) {
   const g = GEO;
   const data = buildMonth(year, month);
   const n = data.weeks.length;
@@ -188,6 +188,9 @@ export function renderSheetSVG({ year, month, name = '', places = {}, interactiv
       if (d) {
         out.push(text(dx + 1.0, by + 3.7, 9, String(d.day).padStart(2, '0')));
         if (value) out.push(lieuText(value, gx + 10.9, by + third * 1.5, hrW - 12.2));
+        const extra = details[d.date] ?? {};
+        if (extra.chantier) out.push(lieuText(extra.chantier, gx + 17.6, by + third * 0.5, hrW - 18.8));
+        if (extra.heures) out.push(lieuText(extra.heures, gx + 13.9, by + third * 2.5, hrW - 15.1));
         if (interactive) {
           out.push(`<rect class="hit" data-date="${d.date}" x="${fmt(gx)}" y="${fmt(by)}" width="${fmt(groupW)}" height="${fmt(g.band)}" fill="transparent"><title>${esc(d.weekday)} ${d.day}</title></rect>`);
         }

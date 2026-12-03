@@ -96,6 +96,7 @@ export function makeBackup(state, now = new Date()) {
     exportedAt: now.toISOString(),
     name: state.name ?? '',
     places: state.places ?? {},
+    details: state.details ?? {},
   }, null, 2);
 }
 
@@ -109,7 +110,8 @@ export function readBackup(text) {
   if (!data || data.app !== 'pointage-sicp' || typeof data.places !== 'object') {
     throw new Error('Ce fichier n’est pas une sauvegarde Pointage.');
   }
-  return { name: typeof data.name === 'string' ? data.name : '', places: cleanPlaces(data.places) };
+  const details = data.details && typeof data.details === 'object' ? data.details : {};
+  return { name: typeof data.name === 'string' ? data.name : '', places: cleanPlaces(data.places), details };
 }
 
 export function snapshotsToDrop(keys, todayISO, keepDays = KEEP_DAYS) {

@@ -264,6 +264,10 @@ function openAsk(date, mode) {
   $('#ask-title').textContent = date === todayKey ? 'Où es-tu aujourd’hui ?' : date < todayKey ? 'Où étais-tu ?' : 'Où seras-tu ?';
   $('#ask-input').value = state.places[date] ?? '';
   $('#ask-input').dataset.touched = '';
+  const extra = state.details?.[date] ?? {};
+  $('#ask-chantier').value = extra.chantier ?? '';
+  $('#ask-heures').value = extra.heures ?? '';
+  setExtraOpen(Boolean(extra.chantier || extra.heures));
   $('#ask-status').textContent = '';
   $('#ask-gps').disabled = false;
   $('#ask-gps').classList.remove('busy');
@@ -273,6 +277,23 @@ function openAsk(date, mode) {
   // showModal place le focus sur le premier bouton : on le met dans le champ pour taper directement.
   if (mode === 'gps') locate();
   else $('#ask-input').focus();
+}
+
+function setExtraOpen(open) {
+  $('#ask-extra').hidden = !open;
+  $('#ask-more').setAttribute('aria-expanded', String(open));
+  $('#ask-more').textContent = open ? '− Chantier et heures' : '+ Chantier et heures';
+}
+
+// Chantier et heures (facultatifs) : gardés à part des lieux, enregistrés avec eux.
+function setDetails(date, chantier, heures) {
+  const c = String(chantier ?? '').trim().slice(0, 40);
+  const h = String(heures ?? '').trim().slice(0, 20);
+  state.details ??= {};
+  const before = JSON.stringify(state.details[date] ?? {});
+  if (c || h) state.details[date] = { ...(c && { chantier: c }), ...(h && { heures: h }) };
+  else delete state.details[date];
+  return before !== JSON.stringify(state.details[date] ?? {});
 }
 
 async function setPlace(date, value) {
@@ -370,7 +391,7 @@ function renderSheet() {
   $('#sheet-month').textContent = monthLabel(year, month);
   const { total, filled } = monthProgress(state.places, year, month, new Date());
   $('#sheet-progress').textContent = `${plural(filled, 'jour travaillé noté', 'jours travaillés notés')} sur ${total}`;
-  $('#sheet-holder').innerHTML = renderSheetSVG({ year, month, name: state.name, places: state.places, interactive: true });
+  $('#sheet-holder').innerHTML = renderSheetSVG({ year, month, name: state.name, places: state.places, details: state.details, interactive: true });
   $('#sheet-holder').classList.toggle('zoomed', view.zoom);
   $('#btn-zoom').textContent = view.zoom ? 'Vue d’ensemble' : 'Agrandir';
 
@@ -455,7 +476,7 @@ async function downloadPdf() {
   btn.classList.add('busy');
   try {
     const key = pdfKey();
-    const svg = renderSheetSVG({ year, month, name: state.name, places: state.places });
+    const svg = renderSheetSVG({ year, month, name: state.name, places: state.places, details: state.details });
     const blob = await sheetToPdfBlob(svg);
     const filename = `feuille-pointage-${year}-${String(month + 1).padStart(2, '0')}-${FILE_MONTHS[month]}.pdf`;
     const result = await shareOrSave(blob, filename, 'application/pdf');
@@ -484,7 +505,7 @@ async function downloadPdf() {
 // Secours : l'aperçu d'impression, puis « Enregistrer en PDF ».
 function printMonth() {
   const { year, month } = view;
-  $('#print-area').innerHTML = renderSheetSVG({ year, month, name: state.name, places: state.places });
+  $('#print-area').innerHTML = renderSheetSVG({ year, month, name: state.name, places: state.places, details: state.details });
   const title = document.title;
   document.title = `Feuille de pointage ${monthLabel(year, month)}`;
   const restore = () => { document.title = title; };
@@ -577,8 +598,9 @@ async function mergeInto(places, what) {
 
 async function importBackup(file) {
   try {
-    const { name, places } = readBackup(await file.text());
+    const { name, places, details } = readBackup(await file.text());
     if (!state.name && name) state.name = name;
+    state.details = { ...details, ...(state.details ?? {}) }; // le téléphone garde ses propres saisies
     await mergeInto(places, 'Copie importée');
   } catch (err) {
     toast(err.message || 'Import impossible');
@@ -733,9 +755,17 @@ function bindEvents() {
     $('#ask-input').value = chip.dataset.fill;
     $('#ask-input').dataset.touched = '1';
   });
+  $('#ask-more').addEventListener('click', () => {
+    setExtraOpen($('#ask-extra').hidden);
+    if (!$('#ask-extra').hidden) $('#ask-chantier').focus();
+  });
   $('#ask-form').addEventListener('submit', (e) => {
     e.preventDefault();
-    setPlace(dlg.dataset.date, $('#ask-input').value);
+    const date = dlg.dataset.date;
+    const detailsChanged = setDetails(date, $('#ask-chantier').value, $('#ask-heures').value);
+    const placeChanged = cleanPlace($('#ask-input').value) !== (state.places[date] ?? '');
+    if (placeChanged || !detailsChanged) setPlace(date, $('#ask-input').value);
+    else save().then(() => { renderSheet(); toast('Enregistré'); });
     dlg.close();
   });
   // Toucher hors de la fenêtre la ferme, sauf si une saisie est en cours (seul « Annuler » l'abandonne).

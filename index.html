@@ -45,13 +45,13 @@
       </div>
 
       <div class="actions-pair" id="big-actions">
-        <button type="button" class="btn btn-primary" id="btn-gps">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="7.5" fill="none"/><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3" fill="none"/></svg>
-          Ma position
-        </button>
         <button type="button" class="btn btn-outline" id="btn-write">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17v3z" fill="none"/></svg>
           Je l’écris
+        </button>
+        <button type="button" class="btn btn-primary" id="btn-gps">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="7.5" fill="none"/><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3" fill="none"/></svg>
+          Ma position
         </button>
       </div>
 
@@ -207,6 +207,15 @@
       <div class="or"><span>ou écris-le</span></div>
       <input id="ask-input" maxlength="60" autocomplete="off" autocorrect="off" spellcheck="false" autocapitalize="words" enterkeyhint="done" placeholder="Caen, Vire, La Hague…" aria-label="Lieu">
       <div class="chips" id="ask-chips"></div>
+      <button type="button" class="link more-toggle" id="ask-more" aria-expanded="false" aria-controls="ask-extra">+ Chantier et heures</button>
+      <div class="ask-extra" id="ask-extra" hidden>
+        <label class="field"><span>Chantier</span>
+          <input id="ask-chantier" maxlength="40" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="next">
+        </label>
+        <label class="field"><span>Heures</span>
+          <input id="ask-heures" maxlength="20" autocomplete="off" inputmode="text" enterkeyhint="done" placeholder="7 h 75">
+        </label>
+      </div>
       <p id="ask-status" class="status" aria-live="polite"></p>
       <div class="dialog-actions">
         <button type="button" class="link" id="ask-clear">Vider</button>
