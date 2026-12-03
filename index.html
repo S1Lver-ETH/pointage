@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="icons/icon-180.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jost:wght@300;400;500;600&family=Tinos:wght@400;700&family=Arimo:wght@400;700&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jost:wght@300;400;500;600&family=Tinos:wght@400;700&family=Arimo:wght@400;700&display=swap" media="print" onload="this.media='all'">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -28,6 +28,10 @@
   <main>
     <!-- Aujourd'hui -->
     <section id="view-today" class="view" aria-labelledby="today-title">
+      <button type="button" class="banner" id="safari-banner" hidden>
+        <strong>Tu es dans Safari, pas dans l’app.</strong>
+        <span>Les lieux notés ici restent dans Safari et n’apparaîtront pas dans l’app de l’écran d’accueil. Installe Pointage (Partager, puis « Sur l’écran d’accueil ») et note tes lieux depuis l’icône.</span>
+      </button>
       <p class="date-line" id="today-date"></p>
       <h1 id="today-title">Où es-tu aujourd’hui ?</h1>
 
@@ -62,9 +66,19 @@
         <button type="button" class="link missing-link" id="missing-link" hidden></button>
       </div>
 
-      <button type="button" class="note-row" id="install-hint" hidden>
+      <div class="note-row recover" id="recover-row" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4.5h4.5" fill="none"/></svg>
+        <div>
+          <span id="recover-text"></span>
+          <div class="row-actions">
+            <button type="button" class="link" id="recover-yes">Les remettre</button>
+            <button type="button" class="link" id="recover-no">Ignorer</button>
+          </div>
+        </div>
+      </div>
+      <button type="button" class="note-row" id="export-row" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3.5M8 7.5l4-4 4 4M5.5 11v9.5h13V11" fill="none"/></svg>
-        <span>Installe Pointage sur ton iPhone : touche Partager, puis « Sur l’écran d’accueil ».</span>
+        <span>Pense à exporter une copie de tes lieux (Réglages, Exporter), à garder dans Fichiers ou iCloud.</span>
       </button>
       <button type="button" class="note-row" id="name-hint" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" fill="none"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7" fill="none"/></svg>
@@ -127,7 +141,15 @@
           <button type="button" class="btn btn-outline" id="btn-export">Exporter</button>
           <button type="button" class="btn btn-outline" id="btn-import">Importer</button>
         </div>
+        <p class="muted small" id="export-status"></p>
         <input type="file" id="import-file" accept="application/json,.json" hidden>
+      </div>
+
+      <div class="group" id="snap-group" hidden>
+        <p class="section-title">Copies datées</p>
+        <p class="muted">Remet les lieux d’une copie datée. Les jours déjà notés ne sont pas remplacés.</p>
+        <select id="snap-select" aria-label="Copie datée"></select>
+        <button type="button" class="btn btn-outline" id="btn-restore">Remettre les lieux de cette copie</button>
       </div>
 
       <div class="group" id="ios-card" hidden>
@@ -135,7 +157,7 @@
         <ol class="steps">
           <li>Dans Safari, touche Partager puis « Sur l’écran d’accueil ». Ouvre ensuite Pointage depuis son icône.</li>
           <li>Touche « Ma position » une première fois et autorise la localisation.</li>
-          <li>Au rappel de 11 h, ouvre Pointage : la question s’affiche toute seule.</li>
+          <li>Au rappel de 11 h, ouvre Pointage depuis son icône : la question s’affiche toute seule. N’utilise pas Safari pour noter, ses données sont séparées de celles de l’app.</li>
         </ol>
       </div>
 
@@ -172,7 +194,7 @@
         Utiliser ma position
       </button>
       <div class="or"><span>ou écris-le</span></div>
-      <input id="ask-input" maxlength="60" autocomplete="off" autocapitalize="words" enterkeyhint="done" placeholder="Caen, Vire, La Hague…" aria-label="Lieu">
+      <input id="ask-input" maxlength="60" autocomplete="off" autocorrect="off" spellcheck="false" autocapitalize="words" enterkeyhint="done" placeholder="Caen, Vire, La Hague…" aria-label="Lieu">
       <div class="chips" id="ask-chips"></div>
       <p id="ask-status" class="status" aria-live="polite"></p>
       <div class="dialog-actions">

@@ -45,42 +45,47 @@ export function recentPlaces(places, limit = 6) {
   return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([p]) => p);
 }
 
-// Jours travaillés du mois : combien sont passés (aujourd'hui compris), combien sont remplis.
-export function monthProgress(places, year, month, now = new Date()) {
+function workdaysOf(year, month) {
   const lastDay = new Date(year, month + 1, 0).getDate();
-  const todayKey = localISO(now);
-  let due = 0;
-  let done = 0;
-  let total = 0;
-  for (let day = 1; day <= lastDay; day++) {
-    const d = new Date(year, month, day, 12);
-    if (!isWorkday(d)) continue;
-    total++;
-    const key = localISO(d);
-    if (key > todayKey) continue;
-    due++;
-    if (places[key]) done++;
-  }
-  return { due, done, total };
-}
-
-// Jours travaillés déjà passés (avant aujourd'hui) restés sans lieu : à compléter avant la fin du mois.
-export function missingDays(places, year, month, now = new Date()) {
-  const lastDay = new Date(year, month + 1, 0).getDate();
-  const todayKey = localISO(now);
   const out = [];
   for (let day = 1; day <= lastDay; day++) {
     const d = new Date(year, month, day, 12);
-    const key = localISO(d);
-    if (key >= todayKey) break;
-    if (isWorkday(d) && !places[key]) out.push(key);
+    if (isWorkday(d)) out.push(localISO(d));
   }
   return out;
+}
+
+// Jours travaillés du mois : total, passés (aujourd'hui compris), remplis parmi les passés, remplis en tout.
+export function monthProgress(places, year, month, now = new Date()) {
+  const todayKey = localISO(now);
+  const days = workdaysOf(year, month);
+  const past = days.filter((k) => k <= todayKey);
+  return {
+    due: past.length,
+    done: past.filter((k) => places[k]).length,
+    total: days.length,
+    filled: days.filter((k) => places[k]).length,
+  };
 }
 
 export function minutesOf(hhmm) {
   const [h, m] = String(hhmm || REMINDER).split(':').map(Number);
   return (h || 0) * 60 + (m || 0);
+}
+
+// Jours travaillés déjà dus restés sans lieu : les jours passés, et aujourd'hui une fois 11 h passées
+// (sinon le dernier jour du mois ne serait jamais signalé).
+export function missingDays(places, year, month, now = new Date()) {
+  const todayKey = localISO(now);
+  const todayDue = now.getHours() * 60 + now.getMinutes() >= minutesOf(REMINDER);
+  return workdaysOf(year, month)
+    .filter((k) => k < todayKey || (k === todayKey && todayDue))
+    .filter((k) => !places[k]);
+}
+
+// Tous les jours travaillés du mois sans lieu, jours à venir compris : contrôle avant d'exporter le PDF.
+export function emptyWorkdays(places, year, month) {
+  return workdaysOf(year, month).filter((k) => !places[k]);
 }
 
 // Vrai entre l'heure du rappel et 21 h, un jour travaillé.

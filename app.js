@@ -3,28 +3,41 @@ import { renderSheetSVG, esc } from './sheet.js';
 import { sheetToPdfBlob, saveFile } from './export-pdf.js';
 import {
   REMINDER, localISO, parseLocalISO, dayKind, holidayName, recentPlaces, monthProgress, missingDays,
-  isReminderWindow, cleanPlace,
+  emptyWorkdays, isReminderWindow, cleanPlace,
 } from './logic.js';
-import { loadSaved, persist, askPersistentStorage, makeBackup, readBackup } from './store.js';
+import {
+  loadSaved, persist, askPersistentStorage, makeBackup, readBackup, mergeImport, listSnapshots,
+} from './store.js';
 
-const DEFAULTS = { places: {}, name: globalThis.POINTAGE_DEFAULT_NAME ?? '', lastAutoAsk: '', savedAt: 0 };
+const DEFAULTS = {
+  places: {},
+  name: globalThis.POINTAGE_DEFAULT_NAME ?? '',
+  lastAutoAsk: '',
+  lastExport: 0,
+  recoverDismissed: '',
+  savedAt: 0,
+};
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
 
-// iPhone / iPad : sert seulement à afficher le mode d'emploi d'installation propre à Safari.
+// iPhone / iPad : sert seulement à afficher les consignes propres à Safari.
 const IS_IOS = /iP(hone|ad|od)/.test(navigator.userAgent)
   || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
   || new URLSearchParams(location.search).has('ios');
 const IN_FRAME = window.top !== window.self; // page claude.ai
 const INSTALLED = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+const IN_SAFARI_TAB = IS_IOS && !INSTALLED && !IN_FRAME;
 const IS_TOUCH = matchMedia('(pointer: coarse)').matches;
 
 let state = { ...DEFAULTS };
 let lastSave = null;
+let recover = null;
+let persisted = null;
 const now0 = new Date();
 const view = { year: now0.getFullYear(), month: now0.getMonth(), zoom: false };
 let toastTimer = null;
+let saveChain = Promise.resolve();
 
 // --- Utilitaires -------------------------------------------------------------
 
@@ -32,6 +45,7 @@ const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const monthLabel = (y, m) => `${cap(MONTH_NAMES[m].toLowerCase())} ${y}`;
 const prettyDate = (d) => cap(d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }));
 const shortDate = (iso) => parseLocalISO(iso).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
+const longDate = (iso) => parseLocalISO(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
 const plural = (n, one, many) => `${n} ${n > 1 ? many : one}`;
 
 function toast(message) {
@@ -42,14 +56,19 @@ function toast(message) {
   void el.offsetWidth;
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.hidden = true; }, 2800);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 3200);
 }
 
-async function save() {
-  lastSave = await persist(state);
-  state.savedAt = lastSave.savedAt;
-  renderSaveStatus();
-  return lastSave;
+// Les sauvegardes passent une par une, dans l'ordre : deux saisies rapprochées ne se marchent pas dessus.
+function save() {
+  const run = saveChain.then(async () => {
+    lastSave = await persist(state);
+    state.savedAt = lastSave.savedAt;
+    renderSaveStatus();
+    return lastSave;
+  });
+  saveChain = run.catch(() => {});
+  return run;
 }
 
 // --- Onglets -----------------------------------------------------------------
@@ -78,6 +97,17 @@ function viewFromHash() {
 
 // --- Aujourd'hui -------------------------------------------------------------
 
+function recoverKey(r) {
+  return r ? `${r.date}:${r.days.join(',')}` : '';
+}
+
+function needsExportReminder(now) {
+  const count = Object.keys(state.places).length;
+  if (!count || IN_FRAME) return false;
+  const days = (now - (state.lastExport || 0)) / 86400000;
+  return (now.getDay() === 5 && days > 7) || days > 30;
+}
+
 function renderToday() {
   const now = new Date();
   const key = localISO(now);
@@ -85,21 +115,27 @@ function renderToday() {
   const place = state.places[key];
   const card = $('#answer-card');
 
+  $('#safari-banner').hidden = !IN_SAFARI_TAB;
   $('#today-date').textContent = prettyDate(now);
   if (place) $('#today-title').textContent = 'C’est noté.';
-  else if (kind === 'sunday' || kind === 'saturday') $('#today-title').textContent = 'Bon week-end.';
+  else if (kind === 'sunday') $('#today-title').textContent = 'Bon dimanche.';
+  else if (kind === 'saturday') $('#today-title').textContent = 'Bon week-end.';
   else if (kind === 'holiday') $('#today-title').textContent = 'Jour férié.';
   else $('#today-title').textContent = 'Où es-tu aujourd’hui ?';
 
   card.dataset.state = place ? 'done' : kind;
   card.classList.toggle('due', !place && isReminderWindow(REMINDER, now));
   if (place) $('#answer-text').textContent = place;
-  else if (kind === 'sunday' || kind === 'saturday') $('#answer-text').textContent = 'Rien à pointer aujourd’hui';
+  else if (kind === 'sunday') $('#answer-text').textContent = 'Rien à pointer le dimanche';
+  else if (kind === 'saturday') $('#answer-text').textContent = 'Pas de pointage obligatoire le samedi';
   else if (kind === 'holiday') $('#answer-text').textContent = `${holidayName(now)}, noté FERIE`;
   else $('#answer-text').textContent = 'Pas encore noté';
   $('#answer-edit').hidden = !place;
 
-  const chips = recentPlaces(state.places);
+  // Le dimanche n'existe pas sur la feuille : rien à noter.
+  const sunday = kind === 'sunday';
+  $('#big-actions').hidden = sunday;
+  const chips = sunday ? [] : recentPlaces(state.places);
   $('#recent-wrap').hidden = chips.length === 0;
   $('#recent-chips').innerHTML = chips.map((p) => `<button type="button" class="chip" data-place="${esc(p)}">${esc(p)}</button>`).join('');
 
@@ -110,25 +146,38 @@ function renderToday() {
   $('#progress-bar').parentElement.classList.toggle('full', prog.due > 0 && prog.done === prog.due);
   $('#head-progress').textContent = `${prog.done} / ${prog.total}`;
 
-  const missing = missingDays(state.places, now.getFullYear(), now.getMonth(), now);
+  // Le jour même est déjà rappelé par la carte du haut : le lien ne compte que les autres jours.
+  const others = missingDays(state.places, now.getFullYear(), now.getMonth(), now).filter((d) => d !== key);
   const link = $('#missing-link');
-  link.hidden = missing.length === 0;
-  link.textContent = `${plural(missing.length, 'jour reste', 'jours restent')} sans lieu ce mois-ci`;
+  link.hidden = others.length === 0;
+  link.textContent = `${plural(others.length, 'jour reste', 'jours restent')} sans lieu ce mois-ci`;
 
-  $('#install-hint').hidden = !(IS_IOS && !INSTALLED && !IN_FRAME);
+  const showRecover = recover && recoverKey(recover) !== state.recoverDismissed;
+  $('#recover-row').hidden = !showRecover;
+  if (showRecover) {
+    const list = recover.days.slice(0, 4).map(shortDate).join(', ') + (recover.days.length > 4 ? '…' : '');
+    $('#recover-text').textContent = `${plural(recover.days.length, 'jour noté', 'jours notés')} dans tes copies datées ${recover.days.length > 1 ? 'manquent' : 'manque'} maintenant (${list}).`;
+  }
+  $('#export-row').hidden = !needsExportReminder(now);
   $('#name-hint').hidden = Boolean(state.name.trim());
 }
 
 // --- Fenêtre « Où es-tu ? » --------------------------------------------------
 
+let locateToken = 0;
+
 function openAsk(date, mode) {
   const dlg = $('#ask');
   dlg.dataset.date = date;
+  locateToken++;
   const todayKey = localISO(new Date());
   $('#ask-date').textContent = prettyDate(parseLocalISO(date));
   $('#ask-title').textContent = date === todayKey ? 'Où es-tu aujourd’hui ?' : date < todayKey ? 'Où étais-tu ?' : 'Où seras-tu ?';
   $('#ask-input').value = state.places[date] ?? '';
+  $('#ask-input').dataset.touched = '';
   $('#ask-status').textContent = '';
+  $('#ask-gps').disabled = false;
+  $('#ask-gps').classList.remove('busy');
   $('#ask-chips').innerHTML = recentPlaces(state.places, 8)
     .map((p) => `<button type="button" class="chip" data-fill="${esc(p)}">${esc(p)}</button>`).join('');
   if (!dlg.open) dlg.showModal();
@@ -163,25 +212,34 @@ async function setPlace(date, value) {
 }
 
 async function reverseGeocode(lat, lon) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
   try {
     const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&accept-language=fr&lat=${lat}&lon=${lon}`;
-    const r = await fetch(url);
+    const r = await fetch(url, { signal: ctrl.signal });
     if (!r.ok) return null;
     const j = await r.json();
     const a = j.address ?? {};
     return a.city || a.town || a.village || a.municipality || a.suburb || null;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
 async function locate() {
   const status = $('#ask-status');
   const btn = $('#ask-gps');
+  const dlg = $('#ask');
   if (!('geolocation' in navigator)) {
     status.textContent = 'Position indisponible sur cet appareil : écris le lieu.';
     return;
   }
+  const token = ++locateToken;
+  const date = dlg.dataset.date;
+  // Le résultat n'est utilisé que si la fenêtre est toujours ouverte, pour le même jour, sans saisie entre-temps.
+  const stillValid = () => token === locateToken && dlg.open && dlg.dataset.date === date && !$('#ask-input').dataset.touched;
   btn.disabled = true;
   btn.classList.add('busy');
   status.textContent = 'Recherche de ta position…';
@@ -191,15 +249,19 @@ async function locate() {
     });
     const { latitude, longitude } = pos.coords;
     const city = await reverseGeocode(latitude, longitude);
+    if (!stillValid()) return;
     $('#ask-input').value = city ?? `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
     status.textContent = city ? `Trouvé : ${city}. Vérifie puis valide.` : 'Position trouvée, mais pas le nom de la ville : corrige si besoin.';
   } catch (err) {
+    if (!stillValid()) return;
     status.textContent = err?.code === 1
       ? 'Position refusée ou indisponible ici : écris le lieu.'
       : 'Position introuvable pour l’instant : écris le lieu.';
   } finally {
-    btn.disabled = false;
-    btn.classList.remove('busy');
+    if (token === locateToken) {
+      btn.disabled = false;
+      btn.classList.remove('busy');
+    }
   }
 }
 
@@ -207,19 +269,17 @@ async function locate() {
 
 function renderSheet() {
   const { year, month } = view;
+  resetPdf();
   $('#sheet-month').textContent = monthLabel(year, month);
-  const { total } = monthProgress(state.places, year, month, new Date());
-  const prefix = `${year}-${String(month + 1).padStart(2, '0')}-`;
-  const filled = Object.keys(state.places).filter((k) => k.startsWith(prefix)).length;
-  $('#sheet-progress').textContent = `${plural(filled, 'jour noté', 'jours notés')} sur ${total} travaillés`;
+  const { total, filled } = monthProgress(state.places, year, month, new Date());
+  $('#sheet-progress').textContent = `${plural(filled, 'jour travaillé noté', 'jours travaillés notés')} sur ${total}`;
   $('#sheet-holder').innerHTML = renderSheetSVG({ year, month, name: state.name, places: state.places, interactive: true });
   $('#sheet-holder').classList.toggle('zoomed', view.zoom);
   $('#btn-zoom').textContent = view.zoom ? 'Vue d’ensemble' : 'Agrandir';
 
   const missing = missingDays(state.places, year, month, new Date());
   const box = $('#missing');
-  const started = new Date(year, month, 1) <= new Date();
-  box.hidden = !started;
+  box.hidden = new Date(year, month, 1) > new Date();
   box.classList.toggle('complete', missing.length === 0);
   $('#missing-title').textContent = missing.length
     ? `${plural(missing.length, 'jour travaillé', 'jours travaillés')} sans lieu`
@@ -236,10 +296,19 @@ function moveMonth(delta) {
 }
 
 const FILE_MONTHS = ['janvier', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre'];
-let pending = null;
+let pending = null; // PDF prêt, en attente d'un tap pour le partage (iPhone)
+let exportArmed = null; // mois dont l'export est confirmé malgré des jours vides
+
+const pdfKey = () => `${view.year}-${view.month}:${state.savedAt}:${state.name}`;
 
 function setPdfLabel(label) {
   $('#btn-pdf span').textContent = label;
+}
+
+function resetPdf() {
+  pending = null;
+  exportArmed = null;
+  setPdfLabel('PDF du mois');
 }
 
 // Sur téléphone : feuille de partage (Enregistrer dans Fichiers, Mail…). Sinon : téléchargement.
@@ -264,29 +333,42 @@ async function downloadPdf() {
   const { year, month } = view;
   const btn = $('#btn-pdf');
   if (btn.disabled) return;
-  if (pending) {
-    // L'iPhone exige un tap juste avant le partage : le fichier est déjà prêt.
+
+  if (pending && pending.key === pdfKey()) {
+    // L'iPhone exige un tap juste avant le partage : le fichier est prêt et à jour.
     const { blob, filename } = pending;
-    pending = null;
-    setPdfLabel('PDF du mois');
+    resetPdf();
     await shareOrSave(blob, filename, 'application/pdf').catch(() => toast('Partage impossible'));
     return;
   }
+
+  // Contrôle avant export : jours travaillés encore vides (à venir compris).
+  const empty = emptyWorkdays(state.places, year, month);
+  if (empty.length && exportArmed !== pdfKey()) {
+    exportArmed = pdfKey();
+    setPdfLabel('Exporter quand même');
+    toast(`${plural(empty.length, 'jour travaillé est vide', 'jours travaillés sont vides')} ce mois-ci. Touche encore pour exporter quand même.`);
+    return;
+  }
+
   btn.disabled = true;
   btn.classList.add('busy');
   try {
+    const key = pdfKey();
     const svg = renderSheetSVG({ year, month, name: state.name, places: state.places });
     const blob = await sheetToPdfBlob(svg);
     const filename = `feuille-pointage-${year}-${String(month + 1).padStart(2, '0')}-${FILE_MONTHS[month]}.pdf`;
     const result = await shareOrSave(blob, filename, 'application/pdf');
     if (result === 'needs-tap') {
-      pending = { blob, filename };
+      pending = { blob, filename, key };
       setPdfLabel('Partager le PDF');
       toast('PDF prêt : touche « Partager le PDF »');
-    } else if (result !== 'cancelled') {
-      toast('PDF prêt');
+    } else {
+      resetPdf();
+      if (result !== 'cancelled') toast('PDF prêt');
     }
   } catch (err) {
+    resetPdf();
     if (err?.code === 'declined') return;
     if (err?.code === 'host_unavailable') {
       toast('Ouvre la page dans un navigateur pour enregistrer le PDF');
@@ -299,7 +381,7 @@ async function downloadPdf() {
   }
 }
 
-// Secours hors ligne : l'aperçu d'impression, puis « Enregistrer en PDF ».
+// Secours : l'aperçu d'impression, puis « Enregistrer en PDF ».
 function printMonth() {
   const { year, month } = view;
   $('#print-area').innerHTML = renderSheetSVG({ year, month, name: state.name, places: state.places });
@@ -315,83 +397,140 @@ function printMonth() {
   setTimeout(restore, 3000);
 }
 
-// --- Réglages : nom et sauvegarde ----------------------------------------------
+// --- Réglages : nom, sauvegarde, copies datées ----------------------------------
+
+function whenLabel(ts) {
+  const d = new Date(ts);
+  return localISO(d) === localISO(new Date())
+    ? `aujourd’hui à ${d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`
+    : `le ${d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}`;
+}
 
 function renderSaveStatus() {
   const el = $('#save-status');
   if (!el) return;
   const count = Object.keys(state.places).length;
-  if (!state.savedAt) {
+  if (lastSave && !lastSave.ok) {
+    el.textContent = 'La dernière sauvegarde a échoué. Exporte une copie pour ne rien perdre.';
+  } else if (!state.savedAt) {
     el.textContent = 'Chaque lieu est enregistré sur ce téléphone dès que tu le valides.';
-    return;
+  } else {
+    const partial = lastSave && !lastSave.db ? ' La copie de secours n’a pas pu être écrite : exporte une copie.' : '';
+    el.textContent = `Dernière sauvegarde ${whenLabel(state.savedAt)} : ${plural(count, 'lieu', 'lieux')}. Une copie datée est prise chaque jour et gardée 70 jours.${partial}`;
   }
-  const d = new Date(state.savedAt);
-  const sameDay = localISO(d) === localISO(new Date());
-  const when = sameDay
-    ? `aujourd’hui à ${d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`
-    : `le ${d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}`;
-  const failed = lastSave && !lastSave.ok;
-  el.textContent = failed
-    ? 'La dernière sauvegarde a échoué. Exporte une copie pour ne rien perdre.'
-    : `Dernière sauvegarde ${when} : ${plural(count, 'lieu', 'lieux')}. Une copie de chaque jour est gardée 70 jours sur ce téléphone.`;
+  const exp = $('#export-status');
+  if (exp) {
+    const keep = persisted === false && IS_IOS && !INSTALLED ? ' Dans Safari, le téléphone peut effacer ces données : installe l’app sur l’écran d’accueil.' : '';
+    exp.textContent = (state.lastExport ? `Dernière copie exportée ${whenLabel(state.lastExport)}.` : 'Aucune copie exportée pour l’instant.') + keep;
+  }
+}
+
+async function renderSnapshots() {
+  const select = $('#snap-select');
+  const snaps = await listSnapshots();
+  $('#snap-group').hidden = snaps.length === 0;
+  select.innerHTML = snaps
+    .map((s) => `<option value="${esc(s.key)}">Copie du ${esc(longDate(s.date))} : ${plural(s.count, 'lieu', 'lieux')}</option>`).join('');
 }
 
 function renderSettings() {
   $('#set-name').value = state.name;
   $('#ios-card').hidden = !IS_IOS || IN_FRAME;
   renderSaveStatus();
+  renderSnapshots();
 }
 
 async function exportBackup() {
   const blob = new Blob([makeBackup(state)], { type: 'application/json' });
   const filename = `pointage-sauvegarde-${localISO(new Date())}.json`;
   try {
-    const result = await shareOrSave(blob, filename, 'application/json');
+    let result = await shareOrSave(blob, filename, 'application/json');
     if (result === 'needs-tap') {
       await saveFile(blob, filename);
+      result = 'saved';
     }
-    if (result !== 'cancelled') toast('Copie exportée');
+    if (result !== 'cancelled') {
+      state.lastExport = Date.now();
+      await save();
+      renderToday();
+      toast('Copie exportée');
+    }
   } catch (err) {
     if (err?.code !== 'declined') toast('Export impossible ici');
   }
 }
 
+async function mergeInto(places, what) {
+  const r = mergeImport(state.places, places);
+  state.places = r.places;
+  const result = await save();
+  renderToday();
+  renderSettings();
+  if (!result.ok) {
+    toast('Import fait, mais l’enregistrement a échoué. Réessaie.');
+    return r;
+  }
+  const kept = r.kept ? ` ${plural(r.kept, 'jour différent gardé', 'jours différents gardés')} tel qu’il est sur le téléphone.` : '';
+  toast(`${what} : ${plural(r.added, 'lieu ajouté', 'lieux ajoutés')}.${kept}`);
+  return r;
+}
+
 async function importBackup(file) {
   try {
     const { name, places } = readBackup(await file.text());
-    const count = Object.keys(places).length;
-    state.places = { ...state.places, ...places };
     if (!state.name && name) state.name = name;
-    await save();
-    renderToday();
-    renderSettings();
-    toast(`${plural(count, 'lieu importé', 'lieux importés')}`);
+    await mergeInto(places, 'Copie importée');
   } catch (err) {
     toast(err.message || 'Import impossible');
   }
 }
 
-let resetArmed = false;
+async function restoreSnapshot() {
+  const key = $('#snap-select').value;
+  const snap = (await listSnapshots()).find((s) => s.key === key);
+  if (snap) await mergeInto(snap.places, `Copie du ${longDate(snap.date)}`);
+}
+
+async function recoverDays() {
+  if (!recover) return;
+  const places = Object.fromEntries(recover.days.map((d) => [d, recover.places[d]]));
+  await mergeInto(places, 'Jours retrouvés');
+  recover = null;
+  renderToday();
+}
+
+function dismissRecover() {
+  state.recoverDismissed = recoverKey(recover);
+  save();
+  renderToday();
+}
+
+// Effacer : deux touchers distincts (un double-toucher rapide ne suffit pas).
+let resetArmedAt = 0;
 async function resetPlaces() {
   const btn = $('#btn-reset');
-  if (!resetArmed) {
-    resetArmed = true;
-    btn.textContent = 'Confirmer : tout effacer';
+  const nowMs = Date.now();
+  if (!resetArmedAt || nowMs - resetArmedAt > 5000) {
+    resetArmedAt = nowMs;
+    btn.textContent = 'Touche encore pour tout effacer';
     btn.classList.add('armed');
     setTimeout(() => {
-      resetArmed = false;
-      btn.textContent = 'Effacer…';
-      btn.classList.remove('armed');
-    }, 4000);
+      if (Date.now() - resetArmedAt >= 5000) {
+        resetArmedAt = 0;
+        btn.textContent = 'Effacer…';
+        btn.classList.remove('armed');
+      }
+    }, 5100);
     return;
   }
-  resetArmed = false;
+  if (nowMs - resetArmedAt < 800) return;
+  resetArmedAt = 0;
   state.places = {};
   await save();
   btn.textContent = 'Effacer…';
   btn.classList.remove('armed');
   renderToday();
-  toast('Tous les lieux sont effacés');
+  toast('Tous les lieux sont effacés. Une copie datée reste dans Réglages.');
 }
 
 // --- Liens directs et question automatique -------------------------------------
@@ -423,14 +562,14 @@ function handleDeepLink() {
   return true;
 }
 
-// À l'ouverture de l'app après 11 h, un jour travaillé sans lieu : la question s'affiche (une fois par jour).
+// À l'ouverture de l'app après 11 h, un jour travaillé sans lieu : la question s'affiche.
+// Si on la ferme sans répondre, elle revient à la prochaine ouverture de l'app.
 function autoAsk() {
   const now = new Date();
   const key = localISO(now);
   if ($('#ask').open || state.places[key] || state.lastAutoAsk === key) return;
   if (!isReminderWindow(REMINDER, now)) return;
   state.lastAutoAsk = key;
-  save();
   showView('today');
   openAsk(key);
 }
@@ -450,7 +589,7 @@ function bindEvents() {
     if (chip) setPlace(today(), chip.dataset.place);
   });
   $('#missing-link').addEventListener('click', () => showView('sheet'));
-  $('#install-hint').addEventListener('click', () => {
+  $('#safari-banner').addEventListener('click', () => {
     showView('settings');
     setTimeout(() => $('#ios-card').scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
   });
@@ -458,22 +597,45 @@ function bindEvents() {
     showView('settings');
     setTimeout(() => $('#set-name').focus(), 80);
   });
+  $('#export-row').addEventListener('click', () => showView('settings'));
+  $('#recover-yes').addEventListener('click', recoverDays);
+  $('#recover-no').addEventListener('click', dismissRecover);
 
+  const dlg = $('#ask');
   $('#ask-gps').addEventListener('click', locate);
-  $('#ask-cancel').addEventListener('click', () => $('#ask').close());
-  $('#ask-clear').addEventListener('click', () => { $('#ask-input').value = ''; $('#ask-input').focus(); });
+  $('#ask-cancel').addEventListener('click', () => dlg.close());
+  $('#ask-clear').addEventListener('click', () => {
+    $('#ask-input').value = '';
+    $('#ask-input').dataset.touched = '1';
+    $('#ask-input').focus();
+  });
+  $('#ask-input').addEventListener('input', () => { $('#ask-input').dataset.touched = '1'; });
   $('#ask-chips').addEventListener('click', (e) => {
     const chip = e.target.closest('[data-fill]');
-    if (chip) $('#ask-input').value = chip.dataset.fill;
+    if (!chip) return;
+    $('#ask-input').value = chip.dataset.fill;
+    $('#ask-input').dataset.touched = '1';
   });
   $('#ask-form').addEventListener('submit', (e) => {
     e.preventDefault();
-    const dlg = $('#ask');
     setPlace(dlg.dataset.date, $('#ask-input').value);
     dlg.close();
   });
-  $('#ask').addEventListener('click', (e) => {
-    if (e.target === e.currentTarget) e.currentTarget.close();
+  // Toucher hors de la fenêtre la ferme, sauf si une saisie est en cours (seul « Annuler » l'abandonne).
+  dlg.addEventListener('click', (e) => {
+    if (e.target !== dlg) return;
+    const r = dlg.getBoundingClientRect();
+    const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+    if (inside) return;
+    const typed = cleanPlace($('#ask-input').value);
+    if (typed && typed !== (state.places[dlg.dataset.date] ?? '')) return;
+    dlg.close();
+  });
+  dlg.addEventListener('close', () => {
+    locateToken++;
+    const key = localISO(new Date());
+    if (dlg.dataset.date === key && !state.places[key]) state.lastAutoAsk = '';
+    renderToday();
   });
 
   $('#prev-month').addEventListener('click', () => moveMonth(-1));
@@ -506,6 +668,7 @@ function bindEvents() {
     if (file) importBackup(file);
     e.target.value = '';
   });
+  $('#btn-restore').addEventListener('click', restoreSnapshot);
   $('#btn-reset').addEventListener('click', resetPlaces);
 
   document.addEventListener('visibilitychange', () => {
@@ -516,14 +679,29 @@ function bindEvents() {
 }
 
 async function init() {
+  // Polices chargées sans bloquer l'affichage (au cas où l'attribut onload serait ignoré).
+  $$('link[media="print"][href*="fonts.googleapis"]').forEach((l) => { l.media = 'all'; });
+  // Rien n'est cliquable tant que les lieux enregistrés ne sont pas relus : aucune sauvegarde ne peut écraser le mois.
+  document.body.classList.add('loading');
+  let loaded = { state: null, restoredFrom: null, recover: null };
+  try {
+    loaded = await loadSaved();
+  } catch {
+    // stockage illisible : on démarre vide, sans rien écraser tant que l'utilisateur n'a rien noté
+  }
+  state = { ...DEFAULTS, ...(loaded.state ?? {}), places: { ...(loaded.state?.places ?? {}) } };
+  recover = loaded.recover;
   bindEvents();
-  const saved = await loadSaved();
-  state = { ...DEFAULTS, ...(saved ?? {}), places: { ...(saved?.places ?? {}) } };
-  if (saved?.restored) toast('Tes lieux ont été récupérés depuis la copie de secours');
+  document.body.classList.remove('loading');
+  if (loaded.restoredFrom) toast(`Tes lieux ont été récupérés depuis la copie du ${longDate(loaded.restoredFrom)}.`);
+
   renderToday();
   showView(viewFromHash(), { push: false });
   if (!handleDeepLink()) autoAsk();
-  askPersistentStorage();
+  askPersistentStorage().then((p) => {
+    persisted = p;
+    renderSaveStatus();
+  });
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:' && !IN_FRAME) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});

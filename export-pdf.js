@@ -1,25 +1,49 @@
 // Export de la feuille en vrai fichier PDF (A4 paysage), directement depuis le téléphone.
 // La feuille SVG est dessinée à 300 dpi puis posée dans un PDF avec jsPDF.
+// jsPDF est livré avec l'app (hors ligne) ; le CDN ne sert que de secours (page claude.ai).
 
-const JSPDF_URL = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+const JSPDF_SOURCES = [
+  './vendor/jspdf.umd.min.js',
+  'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',
+];
+const LOAD_TIMEOUT = 10000;
 const WIDTH_PX = 3508; // 297 mm à 300 dpi
 const HEIGHT_PX = 2480; // 210 mm à 300 dpi
 
 let jsPdfPromise = null;
 
-function loadJsPDF() {
-  if (globalThis.jspdf?.jsPDF) return Promise.resolve(globalThis.jspdf.jsPDF);
-  jsPdfPromise ??= new Promise((resolve, reject) => {
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
     const s = document.createElement('script');
-    s.src = JSPDF_URL;
-    s.onload = () => (globalThis.jspdf?.jsPDF ? resolve(globalThis.jspdf.jsPDF) : reject(new Error('jsPDF absent')));
+    const timer = setTimeout(() => {
+      s.remove();
+      reject(new Error('délai dépassé'));
+    }, LOAD_TIMEOUT);
+    s.src = src;
+    s.onload = () => {
+      clearTimeout(timer);
+      resolve();
+    };
     s.onerror = () => {
-      jsPdfPromise = null;
-      reject(new Error('jsPDF non chargé'));
+      clearTimeout(timer);
+      s.remove();
+      reject(new Error(`échec : ${src}`));
     };
     document.head.appendChild(s);
   });
-  return jsPdfPromise;
+}
+
+async function loadJsPDF() {
+  if (globalThis.jspdf?.jsPDF) return globalThis.jspdf.jsPDF;
+  for (const src of JSPDF_SOURCES) {
+    try {
+      await loadScript(src);
+      if (globalThis.jspdf?.jsPDF) return globalThis.jspdf.jsPDF;
+    } catch {
+      // source suivante
+    }
+  }
+  throw new Error('jsPDF indisponible');
 }
 
 async function svgToCanvas(svgMarkup) {
@@ -46,7 +70,11 @@ async function svgToCanvas(svgMarkup) {
 }
 
 export async function sheetToPdfBlob(svgMarkup) {
-  const [jsPDF, canvas] = await Promise.all([loadJsPDF(), svgToCanvas(svgMarkup)]);
+  jsPdfPromise ??= loadJsPDF().catch((err) => {
+    jsPdfPromise = null;
+    throw err;
+  });
+  const [jsPDF, canvas] = await Promise.all([jsPdfPromise, svgToCanvas(svgMarkup)]);
   const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4', compress: true });
   pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 0, 0, 297, 210, undefined, 'FAST');
   return pdf.output('blob');

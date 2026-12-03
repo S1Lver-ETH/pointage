@@ -55,14 +55,46 @@ function dotted(x1, x2, y) {
   return line(x1, y, x2, y, 0.3, ' stroke-linecap="round" stroke-dasharray="0.01 0.9"');
 }
 
-// Largeur approximative d'un texte (Arial ~0.53 em par caractère en moyenne).
-function fitValue(value, maxWidth, sizeMm) {
-  const estimate = value.length * 0.53 * sizeMm;
-  if (estimate <= maxWidth) return { size: sizeMm, attrs: '' };
-  const size = Math.max(2.3, sizeMm * (maxWidth / estimate));
-  const shrunk = value.length * 0.53 * size;
-  const attrs = shrunk > maxWidth ? ` textLength="${fmt(maxWidth)}" lengthAdjust="spacingAndGlyphs"` : '';
-  return { size, attrs };
+// Chasse approximative du Times gras, en em, pour estimer la largeur d'un lieu.
+function emWidth(s) {
+  let w = 0;
+  for (const ch of s) {
+    if (ch === ' ') w += 0.25;
+    else if ('-\'’.,:;'.includes(ch)) w += 0.33;
+    else if ('ijlft!|'.includes(ch)) w += 0.3;
+    else if ('mwMW'.includes(ch)) w += 0.92;
+    else if (/[A-ZÀÂÄÇÉÈÊËÎÏÔÖÙÛÜŒ]/.test(ch)) w += 0.74;
+    else w += 0.54;
+  }
+  return w;
+}
+
+// Coupe en deux au séparateur (espace ou trait d'union) le plus proche du milieu.
+function splitTwo(value) {
+  const mid = value.length / 2;
+  let best = -1;
+  for (let i = 1; i < value.length - 1; i++) {
+    if ((value[i] === ' ' || value[i] === '-') && (best < 0 || Math.abs(i - mid) < Math.abs(best - mid))) best = i;
+  }
+  if (best < 0) return null;
+  const cut = value[best] === '-' ? best + 1 : best;
+  return [value.slice(0, cut).trim(), value.slice(cut).trim()];
+}
+
+// Le lieu tient toujours dans sa case : une ligne si possible (légèrement resserrée au besoin),
+// sinon deux lignes plus petites, compressées à la largeur de la case s'il le faut.
+function lieuText(value, x, rowCenter, maxW) {
+  const BASE = 3.4;
+  const SMALL = 2.7;
+  const tag = (s, y, size) => {
+    const fit = emWidth(s) * size > maxW ? ` textLength="${fmt(maxW)}" lengthAdjust="spacingAndGlyphs"` : '';
+    return `<text class="lieu" x="${fmt(x)}" y="${fmt(y)}" font-size="${fmt(size)}" font-weight="700" font-family="${SERIF}" fill="${COLORS.value}"${fit}>${esc(s)}</text>`;
+  };
+  const width = emWidth(value) * BASE;
+  if (width <= maxW / 0.8) return tag(value, rowCenter + 1.2, BASE);
+  const parts = splitTwo(value);
+  if (!parts) return tag(value, rowCenter + 0.95, SMALL);
+  return tag(parts[0], rowCenter - 0.4, SMALL) + tag(parts[1], rowCenter + 2.5, SMALL);
 }
 
 /**
@@ -144,18 +176,15 @@ export function renderSheetSVG({ year, month, name = '', places = {}, interactiv
       const suffix = d ? ' :' : '';
       const base = (k) => by + third * k + third / 2 + 1.2;
       out.push(text(gx + 1.2, base(0), 9.5, `Chantier${suffix}`));
-      out.push(text(gx + 1.2, base(1), 9.5, d?.holiday ? 'Lieu : FERIE' : `Lieu${suffix}`));
+      // Un jour férié affiche « FERIE » imprimé, sauf si un lieu a été noté ce jour-là (jour travaillé).
+      const value = d ? places[d.date] : null;
+      out.push(text(gx + 1.2, base(1), 9.5, d?.holiday && !value ? 'Lieu : FERIE' : `Lieu${suffix}`));
       out.push(text(gx + 1.2, base(2), 9.5, `Heures${suffix}`));
 
       if (d) {
         out.push(text(dx + 1.0, by + 3.7, 9, String(d.day).padStart(2, '0')));
-        const value = !d.holiday ? places[d.date] : null;
-        if (value) {
-          const maxW = hrW - 12.2;
-          const { size, attrs } = fitValue(value, maxW, 3.4);
-          out.push(`<text class="lieu" x="${fmt(gx + 10.9)}" y="${fmt(base(1))}" font-size="${fmt(size)}" font-weight="700" font-family="${SERIF}" fill="${COLORS.value}"${attrs}>${esc(value)}</text>`);
-        }
-        if (interactive && !d.holiday) {
+        if (value) out.push(lieuText(value, gx + 10.9, by + third * 1.5, hrW - 12.2));
+        if (interactive) {
           out.push(`<rect class="hit" data-date="${d.date}" x="${fmt(gx)}" y="${fmt(by)}" width="${fmt(groupW)}" height="${fmt(g.band)}" fill="transparent"><title>${esc(d.weekday)} ${d.day}</title></rect>`);
         }
       }
@@ -188,7 +217,7 @@ export function renderSheetSVG({ year, month, name = '', places = {}, interactiv
   out.push(dotted(g.left + 0.29 * tableWidth, g.left + 0.29 * tableWidth + 6, yFooter + 29.6));
   for (let k = 0; k < 6; k++) out.push(dotted(split + 2, g.right - 3, yFooter + 8.4 + k * 4.0));
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${g.width} ${g.height}" class="sheet-svg" role="img" aria-label="Feuille de pointage ${MONTH_NAMES[month]} ${year}">`
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${g.width} ${g.height}" class="sheet-svg" style="stroke:none;color:#111111;color-scheme:light" role="img" aria-label="Feuille de pointage ${MONTH_NAMES[month]} ${year}">`
     + `<rect width="${g.width}" height="${g.height}" fill="#ffffff"/>`
     + out.join('')
     + '</svg>';

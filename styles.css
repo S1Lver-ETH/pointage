@@ -82,13 +82,17 @@ body {
   padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
 }
 
-svg {
+/* Icônes seulement : la feuille de pointage (SVG) garde ses propres traits. */
+.btn svg, .tabs svg, .round svg, .note-row svg, .answer-check {
   fill: currentColor;
   stroke: currentColor;
   stroke-width: 1.6;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+.sheet-svg, #print-area svg { stroke: none; }
+
+body.loading main, body.loading .tabs { pointer-events: none; }
 
 button { font: inherit; color: inherit; touch-action: manipulation; }
 button, .chip, .tabs button { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
@@ -448,3 +452,32 @@ dialog::backdrop { background: rgba(28, 26, 24, 0.42); }
   #print-area svg { display: block; width: 297mm; height: 210mm; }
 }
 .missing[hidden] { display: none; }
+
+/* --- Bandeau Safari, jours retrouvés, copies datées --- */
+.banner {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  text-align: left;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+.banner strong { font-weight: 600; }
+.banner span { color: var(--ink-2); font-size: 0.95rem; }
+.note-row.recover { cursor: default; }
+.row-actions { display: flex; gap: 18px; margin-top: 4px; }
+.small { font-size: 0.88rem; }
+#snap-select {
+  font: inherit;
+  font-size: 16px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+}
