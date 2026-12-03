@@ -173,12 +173,13 @@ function save() {
 
 // --- Onglets -----------------------------------------------------------------
 
-const VIEWS = { today: '', sheet: 'feuille', settings: 'reglages' };
+const VIEWS = { today: '', sheet: 'feuille', travel: 'deplacements', settings: 'reglages' };
 
 function showView(name, { push = true } = {}) {
   for (const key of Object.keys(VIEWS)) $(`#view-${key}`).hidden = key !== name;
   $$('.tabs button').forEach((b) => b.toggleAttribute('aria-current', b.dataset.view === name));
   if (name === 'sheet') renderSheet();
+  if (name === 'travel') renderTravelView();
   if (name === 'settings') renderSettings();
   if (push) {
     try {
@@ -414,9 +415,6 @@ function renderSheet() {
   $('#sheet-holder').classList.toggle('zoomed', view.zoom);
   $('#btn-zoom').textContent = view.zoom ? 'Vue d’ensemble' : 'Agrandir';
 
-  renderTravel();
-  ensureRoutes();
-
   const missing = missingDays(state.places, year, month, new Date());
   const box = $('#missing');
   box.hidden = new Date(year, month, 1) > new Date();
@@ -428,11 +426,17 @@ function renderSheet() {
     .map((d) => `<button type="button" class="chip" data-date="${d}">${esc(shortDate(d))}</button>`).join('');
 }
 
-function moveMonth(delta) {
+function moveMonth(delta, render = renderSheet) {
   const d = new Date(view.year, view.month + delta, 1);
   view.year = d.getFullYear();
   view.month = d.getMonth();
-  renderSheet();
+  render();
+}
+
+function renderTravelView() {
+  $('#travel-month').textContent = monthLabel(view.year, view.month);
+  renderTravel();
+  ensureRoutes();
 }
 
 const FILE_MONTHS = ['janvier', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre'];
@@ -806,6 +810,8 @@ function bindEvents() {
 
   $('#prev-month').addEventListener('click', () => moveMonth(-1));
   $('#next-month').addEventListener('click', () => moveMonth(1));
+  $('#t-prev-month').addEventListener('click', () => moveMonth(-1, renderTravelView));
+  $('#t-next-month').addEventListener('click', () => moveMonth(1, renderTravelView));
   $('#sheet-holder').addEventListener('click', (e) => {
     const hit = e.target.closest('[data-date]');
     if (hit) openAsk(hit.dataset.date, 'write');

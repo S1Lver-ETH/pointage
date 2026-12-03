@@ -114,6 +114,28 @@
         </button>
       </div>
 
+      <div class="missing" id="missing">
+        <p class="section-title" id="missing-title"></p>
+        <div class="chips" id="missing-chips"></div>
+      </div>
+    </section>
+
+    <!-- Réglages -->
+    <!-- Mes déplacements -->
+    <section id="view-travel" class="view" hidden aria-labelledby="travel-month">
+      <div class="month-nav">
+        <button type="button" class="round" id="t-prev-month" aria-label="Mois précédent">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none"/></svg>
+        </button>
+        <div class="month-title">
+          <h2 id="travel-month"></h2>
+          <span>Indemnités de déplacement</span>
+        </div>
+        <button type="button" class="round" id="t-next-month" aria-label="Mois suivant">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none"/></svg>
+        </button>
+      </div>
+
       <div class="travel-block">
         <p class="section-title">Déplacements du mois</p>
         <div id="travel"></div>
@@ -125,13 +147,8 @@
         <span class="muted small" id="travel-total-detail"></span>
       </div>
 
-      <div class="missing" id="missing">
-        <p class="section-title" id="missing-title"></p>
-        <div class="chips" id="missing-chips"></div>
-      </div>
     </section>
 
-    <!-- Réglages -->
     <section id="view-settings" class="view" hidden aria-labelledby="settings-title">
       <h2 id="settings-title">Réglages</h2>
 
@@ -195,6 +212,10 @@
     <button type="button" data-view="sheet">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="1.5" fill="none"/><path d="M3.5 9.5h17M9 9.5v10M14.5 9.5v10" fill="none"/></svg>
       <span>Ma feuille</span>
+    </button>
+    <button type="button" data-view="travel">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 15.5l1.6-5a2 2 0 0 1 1.9-1.4h10a2 2 0 0 1 1.9 1.4l1.6 5v3h-17z" fill="none"/><circle cx="7.5" cy="15.5" r="1.3" fill="none"/><circle cx="16.5" cy="15.5" r="1.3" fill="none"/><path d="M5 18.5v1.5M19 18.5v1.5" fill="none"/></svg>
+      <span>Mes déplacements</span>
     </button>
     <button type="button" data-view="settings">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" fill="none"/><circle cx="16" cy="7" r="2" fill="none"/><circle cx="10" cy="17" r="2" fill="none"/></svg>
