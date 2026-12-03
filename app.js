@@ -580,14 +580,23 @@ async function renderSnapshots() {
 }
 
 function renderReminder() {
-  $('#rem-hour').textContent = hourLabel(state.reminder);
-  $('#btn-gcal').href = googleReminderUrl(state.reminder);
+  const time = cleanTime(state.reminder);
+  $('#rem-hour').textContent = hourLabel(time);
+  for (const id of ['#set-time', '#w-time']) $(id).value = time;
+  for (const id of ['#btn-gcal', '#w-gcal']) $(id).href = googleReminderUrl(time);
+}
+
+async function setReminder(value) {
+  state.reminder = cleanTime(value);
+  renderReminder();
+  await save();
+  renderToday();
+  toast(`Rappel à ${hourLabel(state.reminder)} : touche le bouton Google Agenda`);
 }
 
 function renderSettings() {
   $('#set-name').value = state.name;
   $('#set-home').value = state.homeAddress ?? '';
-  $('#set-time').value = cleanTime(state.reminder);
   renderReminder();
   $('#ios-card').hidden = !IS_IOS || IN_FRAME;
   renderSaveStatus();
@@ -868,15 +877,8 @@ function bindEvents() {
     ensureRoutes();
     toast(state.homeAddress ? 'Adresse enregistrée : les distances vont être recalculées' : 'Adresse effacée');
   });
-  $('#set-time').addEventListener('change', async (e) => {
-    state.reminder = cleanTime(e.target.value);
-    e.target.value = state.reminder;
-    await save();
-    renderReminder();
-    renderToday();
-    toast(`Rappel à ${hourLabel(state.reminder)} : touche le bouton Google Agenda`);
-  });
-  $('#btn-gcal').addEventListener('click', () => renderReminder()); // date de départ à jour
+  for (const id of ['#set-time', '#w-time']) $(id).addEventListener('change', (e) => setReminder(e.target.value));
+  for (const id of ['#btn-gcal', '#w-gcal']) $(id).addEventListener('click', () => renderReminder()); // date de départ à jour
   $('#btn-export').addEventListener('click', exportBackup);
   $('#btn-import').addEventListener('click', () => $('#import-file').click());
   $('#import-file').addEventListener('change', (e) => {
@@ -918,6 +920,7 @@ function placeCredits() {
 function showWelcome() {
   $('#w-name').value = state.name ?? '';
   $('#w-home').value = state.homeAddress ?? '';
+  renderReminder();
   $('#welcome').showModal();
   $('#w-name').focus();
 }
